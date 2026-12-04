@@ -1,5 +1,12 @@
 'use strict';
 
+// ── Chart.js responsive defaults for print ──
+if (typeof Chart !== 'undefined') {
+    Chart.defaults.responsive = true;
+    Chart.defaults.maintainAspectRatio = false;
+}
+
+
 Chart.defaults.color = '#5C7088';
 Chart.defaults.borderColor = '#1B2D4F';
 Chart.defaults.font.family = "'Montserrat', system-ui, sans-serif";
@@ -145,7 +152,8 @@ function buildSRPanel(sr, findings) {
 // ── Load Data ───────────────────────────────────────────────
 async function loadData() {
     try {
-        const res  = await fetch('api/data.php');
+        const landUse = document.getElementById('landUseFilter')?.value || '';
+        const res  = await fetch('api/data.php?land_use=' + encodeURIComponent(landUse));
         const json = await res.json();
         if (!json.success) { console.error(json.error); return; }
 
@@ -353,7 +361,7 @@ function buildChart2(data) {
         },
         scales:{
             x:{stacked:true,grid:{color:'rgba(27,45,79,0.4)'}},
-            y:{stacked:false,max:35,ticks:{callback:v=>v+'%'},grid:{color:'rgba(27,45,79,0.4)'}}
+            y:{stacked:false,ticks:{callback:v=>v+'%'},grid:{color:'rgba(27,45,79,0.4)'}}
         }
     }});
 }
@@ -576,3 +584,19 @@ function updateTimestamp(){
 }
 
 document.addEventListener('DOMContentLoaded',()=>{loadData();updateTimestamp();setInterval(updateTimestamp,1000);});
+
+// ── Print handler — resize charts before printing ──
+window.addEventListener('beforeprint', function() {
+    Object.values(Chart.instances || {}).forEach(function(chart) {
+        if (chart && chart.resize) {
+            chart.options.maintainAspectRatio = false;
+            chart.resize();
+        }
+    });
+});
+
+window.addEventListener('afterprint', function() {
+    Object.values(Chart.instances || {}).forEach(function(chart) {
+        if (chart && chart.resize) chart.resize();
+    });
+});

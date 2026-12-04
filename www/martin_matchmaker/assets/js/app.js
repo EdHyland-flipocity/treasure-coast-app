@@ -108,9 +108,9 @@ function renderMatches(sellers){
             <div class="match-card-body">
                 <div class="seller-side">
                     <div class="side-label seller-lbl">Motivated Seller</div>
-                    <div class="seller-owner">${escHtml(s.CurrentOwner||'Unknown Owner')}</div>
-                    <div class="seller-address" onclick="openSellerDetail(${s.id})">${escHtml(s.SiteAddress||'Unknown Address')}</div>
-                    <div class="seller-city">${escHtml(s.SiteCity||'')} · ${escHtml(s.SiteZip||'')} · <span class="parcel-id">${escHtml(s.ParcelID||'')}</span></div>
+                    <div class="seller-owner clickable-name" onclick="openSellerDetail(${s.id},'owner')" title="Click for owner details">${escHtml(s.CurrentOwner||'Unknown Owner')}</div>
+                    <div class="seller-address" onclick="openSellerDetail(${s.id},'parcel')">${escHtml(s.SiteAddress||'Unknown Address')}</div>
+                    <div class="seller-city">${escHtml(s.SiteCity||'')} · ${escHtml(s.SiteZip||'')} · <span class="parcel-id clickable-name" onclick="openSellerDetail(${s.id},'parcel')" title="Click for parcel details">${escHtml(s.ParcelID||'')}</span></div>
                     <div class="seller-metrics">
                         <div class="s-metric"><div class="s-metric-label">Peak Price</div><div class="s-metric-val price">${fmtK(price)}</div></div>
                         <div class="s-metric"><div class="s-metric-label">Just Value</div><div class="s-metric-val">${jv>0?fmtK(jv):'—'}</div></div>
@@ -213,9 +213,9 @@ function renderBuyers(buyers){
 }
 
 // ── Seller Detail Modal ──────────────────────────────────────
-async function openSellerDetail(sellerId){
+async function openSellerDetail(sellerId, view='parcel'){
     const overlay = document.getElementById('modalOverlay');
-    document.getElementById('modalTitle').textContent = 'Property & Buyer Match Detail';
+    document.getElementById('modalTitle').textContent = view==='owner' ? 'Owner Details' : 'Property & Buyer Match Detail';
     document.getElementById('modalBody').innerHTML =
         '<div class="loading-state"><div class="spinner" style="margin:0 auto"></div></div>';
     overlay.classList.add('open');
@@ -226,6 +226,30 @@ async function openSellerDetail(sellerId){
         if(!data.success) throw new Error();
 
         const s = data.seller, p = data.parcel||{}, buyers = data.buyers||[];
+
+        const isInvestor = s.Homestead === 'N';
+        const isLlcOwner = parseInt(s.is_llc_owner) === 1;
+        const mailParts = [s.MailStreet, s.MailCity, s.MailState, s.MailZip].filter(Boolean);
+        const mailAddr = mailParts.length ? mailParts.join(', ') : '—';
+
+        const ownerHtml = `<div class="modal-parcel-card">
+            ${[
+                ['Owner',           s.CurrentOwner||'—',      ''],
+                ['Ownership Type',  isInvestor?'Investor / Non-Homestead':'Owner-Occupied (Homestead)', ''],
+                ['Entity Type',     isLlcOwner?'LLC':'Individual', ''],
+                ['Mailing Address', mailAddr,                 ''],
+                ['Site Address',    s.SiteAddress||'—',       ''],
+                ['Site City/Zip',   (s.SiteCity||'—')+' '+(s.SiteZip||''), ''],
+                ['Deed Type',       s.DeedType||'—',          'mono'],
+                ['Year Bought',     s.yr_bought||'—',         'mono'],
+                ['Hold Period',     ((parseInt(s.days_held)||0)/365).toFixed(1)+'yr', 'mono'],
+                ['Price Tier',      s.price_tier||'—',        ''],
+            ].map(([lbl,val,cls])=>`
+                <div class="modal-field">
+                    <div class="modal-field-label">${escHtml(lbl)}</div>
+                    <div class="modal-field-value ${cls}">${escHtml(String(val))}</div>
+                </div>`).join('')}
+        </div>`;
 
         const parcelHtml = `<div class="modal-parcel-card">
             ${[
@@ -271,7 +295,7 @@ async function openSellerDetail(sellerId){
         }).join('') : '<p style="color:var(--text-muted);text-align:center;padding:20px">No buyer matches found for this property.</p>';
 
         document.getElementById('modalBody').innerHTML =
-            parcelHtml +
+            (view==='owner' ? ownerHtml : parcelHtml) +
             '<div class="modal-section-title">Top Buyer Matches — Scored by Geographic + Price Fit</div>' +
             buyersHtml;
 

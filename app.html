@@ -172,6 +172,7 @@
     <div class="tab-divider"></div>
     <span class="tab-county">Regional</span>
     <div class="tab" data-tab="fliptracker" onclick="switchTab('fliptracker')"><span class="tab-dot"></span>Flip Tracker</div>
+    <div class="tab" data-tab="condodash" onclick="switchTab('condodash')"><span class="tab-dot"></span>Condo Dashboard</div>
     <div class="tab" data-tab="entityintel" onclick="switchTab('entityintel')"><span class="tab-dot"></span>Entity Intel</div>
     <div class="tab-divider"></div>
     <span class="tab-county">Indian River</span>
@@ -205,6 +206,7 @@
   <webview id="wv-martinmatch"                 src="about:blank"                                 allowpopups webpreferences="allowRunningInsecureContent=yes, javascript=yes"></webview>
   <webview id="wv-martinradar"                 src="about:blank"                                 allowpopups webpreferences="allowRunningInsecureContent=yes, javascript=yes"></webview>
   <webview id="wv-fliptracker"                 src="about:blank"                                 allowpopups webpreferences="allowRunningInsecureContent=yes, javascript=yes"></webview>
+  <webview id="wv-condodash"                    src="about:blank"                                 allowpopups webpreferences="allowRunningInsecureContent=yes, javascript=yes"></webview>
   <webview id="wv-entityintel"                 src="about:blank"                                 allowpopups webpreferences="allowRunningInsecureContent=yes, javascript=yes"></webview>
   <webview id="wv-irreport"                    src="about:blank"                                 allowpopups webpreferences="allowRunningInsecureContent=yes, javascript=yes"></webview>
 </div>
@@ -220,6 +222,7 @@ const TABS = {
   martinmatch: () => `http://127.0.0.1:${PHP_PORT}/martin_matchmaker/`,
   martinradar: () => `http://127.0.0.1:${PHP_PORT}/martin_radar/`,
   fliptracker: () => `http://127.0.0.1:${PHP_PORT}/treasure_fliptracker/`,
+  condodash: () => `http://127.0.0.1:${PHP_PORT}/condo_dashboard/`,
   entityintel: () => `http://127.0.0.1:${PHP_PORT}/entity_intel/`,
   irreport:    () => `http://127.0.0.1:${PHP_PORT}/indian_river_report/`,
 };

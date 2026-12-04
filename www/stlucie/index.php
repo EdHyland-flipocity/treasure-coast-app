@@ -56,6 +56,10 @@
                         <span class="input-icon">⬡</span>
                         <input type="text" id="addressInput" class="filter-input" placeholder="Search address…" autocomplete="off" spellcheck="false">
                     </div>
+                    <div class="input-wrap">
+                        <span class="input-icon">⬡</span>
+                        <input type="text" id="zipInput" class="filter-input" placeholder="Search zip code…" autocomplete="off" spellcheck="false">
+                    </div>
                 </div>
                 <div class="per-page-wrap">
                     <label class="filter-label" for="perPageSelect">Rows / Page</label>

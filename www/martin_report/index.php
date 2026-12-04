@@ -18,7 +18,7 @@
             <div class="brand-emblem"></div>
             <div class="brand-text">
                 <span class="brand-title">Martin County Market Analysis</span>
-                <span class="brand-sub">473,616 Transactions &middot; 1997–2025 &middot; Institutional-Grade Intelligence</span>
+                <span class="brand-sub">471,367 Transactions &middot; 1997–2025 &middot; Institutional-Grade Intelligence</span>
             </div>
         </div>
         <div class="topnav-meta">
@@ -32,7 +32,7 @@
         <h1 class="hero-title">Full Market <span>Cycle Intelligence</span></h1>
         <p class="hero-desc">The complete Martin County real estate market cycle — from the late 1990s expansion through two booms, one crash, the COVID surge, and the current rate correction. CRA district analytics, parcel vintage intelligence, and institutional grantor data no MLS publishes.</p>
         <div class="hero-tags">
-            <span class="hero-tag">473,616 Transactions</span>
+            <span class="hero-tag">471,367 Transactions</span>
             <span class="hero-tag">99,004 Unique Parcels</span>
             <span class="hero-tag">30 Years</span>
             <span class="hero-tag">7 Market Phases</span>
@@ -41,7 +41,22 @@
         </div>
     </header>
 
-    <div class="kpi-strip">
+    <div class="filter-panel" style="max-width:420px;margin-bottom:16px;padding:16px;background:var(--bg2,#0B1525);border:1px solid var(--border,#1A2E4A);border-radius:10px;">
+  <label class="filter-label" style="font-size:10px;text-transform:uppercase;letter-spacing:0.06em;color:var(--text3,#4A6080);margin-bottom:6px;display:block;">Property Type</label>
+  <select class="filter-input" id="landUseFilter" onchange="loadData()" style="width:100%;background:var(--bg3,#0F1E35);border:1px solid var(--border,#1A2E4A);border-radius:6px;color:var(--text,#EDF2F7);padding:9px 10px;font-size:13px;">
+    <option value="">All Property Types</option>
+    <option value="0100 Single Family">Single Family</option>
+    <option value="0400 Residential Condo">Residential Condo</option>
+    <option value="9900 Vacant Acreage">Vacant Acreage</option>
+    <option value="0000 Vacant Residential">Vacant Residential</option>
+    <option value="0130 Townhomes - 2 Story Attached">Townhomes</option>
+    <option value="0200 Mobile/Modular/Manufactured Home">Mobile Home</option>
+    <option value="0120 Single Family - Attached">Single Family - Attached</option>
+    <option value="0500 Cooperative">Cooperative</option>
+    <option value="0800 Duplex">Duplex</option>
+  </select>
+</div>
+<div class="kpi-strip">
         <div class="kpi-cell martin">
             <div class="kpi-label">Total Transactions</div>
             <div class="kpi-value" id="kpiTotal">—</div>
@@ -305,7 +320,7 @@
 
     <footer class="app-footer">
         <span class="footer-text">Martin County 30-Year Market Analysis &middot; Realtime Real Estate Tracker</span>
-        <span class="footer-db">rt_realestate &middot; martin_transfers &middot; martin_cra_history &middot; 473,616 transactions &middot; 1997–2025</span>
+        <span class="footer-db">rt_realestate &middot; martin_transfers &middot; martin_cra_history &middot; 471,367 transactions &middot; 1997–2025</span>
     </footer>
 </div>
 

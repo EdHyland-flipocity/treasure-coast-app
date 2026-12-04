@@ -8,9 +8,14 @@ ini_set('memory_limit','256M');
 try {
     $pdo = getDBConnection();
     $pdo->exec("SET SESSION sql_mode=''");
+    $landUse = trim($_GET['land_use'] ?? '');
+    $landUseParams = $landUse !== '' ? [':landUse' => $landUse] : [];
+    $landUseJoin = $landUse !== '' ? 'JOIN martin_parcels mp_lu ON mp_lu.PropertyID = mt.PropertyID' : '';
+    $landUseCond = $landUse !== '' ? 'AND mp_lu.LandUseCodeDescription = :landUse' : '';
+    $landUse2Cond = $landUse !== '' ? 'AND p.LandUseCodeDescription = :landUse2' : '';
 
     // ── 1. Annual price + volume cycle ──────────────────────
-    $priceCycle = $pdo->query("
+    $priceCycle = $pdo->prepare("
         SELECT YEAR(SaleDate) AS yr,
             COUNT(*) AS transactions,
             ROUND(AVG(CASE WHEN SalePrice>10000 AND SalePrice<30000000 THEN SalePrice END),0) AS avg_price,
@@ -18,11 +23,15 @@ try {
             SUM(CASE WHEN DeedType IN('QC','QCDNC') THEN 1 ELSE 0 END) AS quit_claims,
             SUM(CASE WHEN DeedType IN('CT','TD') THEN 1 ELSE 0 END) AS distress_deeds,
             ROUND(SUM(CASE WHEN DeedType IN('QC','QCDNC','CT','TD') THEN 1 ELSE 0 END)*100.0/COUNT(*),2) AS stress_index,
-            COUNT(DISTINCT PropertyID) AS unique_parcels
-        FROM martin_transfers
-        WHERE SaleDate IS NOT NULL AND YEAR(SaleDate) BETWEEN 1997 AND 2025
-        GROUP BY YEAR(SaleDate) ORDER BY yr
-    ")->fetchAll();
+            COUNT(DISTINCT mt.PropertyID) AS unique_parcels
+        FROM martin_transfers mt
+        $landUseJoin
+        WHERE mt.SaleDate IS NOT NULL AND YEAR(mt.SaleDate) BETWEEN 1997 AND 2025
+        $landUseCond
+        GROUP BY YEAR(mt.SaleDate) ORDER BY yr
+    ");
+    $priceCycle->execute($landUseParams);
+    $priceCycle = $priceCycle->fetchAll();
 
     // Build price-by-year lookup
     $priceByYear = [];
@@ -31,29 +40,38 @@ try {
     }
 
     // ── 2. Quarterly ────────────────────────────────────────
-    $quarterly = $pdo->query("
+    $quarterly = $pdo->prepare("
         SELECT YEAR(SaleDate) AS yr, QUARTER(SaleDate) AS qtr,
             CONCAT(YEAR(SaleDate),' Q',QUARTER(SaleDate)) AS label,
             COUNT(*) AS transactions,
             ROUND(AVG(CASE WHEN SalePrice>10000 AND SalePrice<30000000 THEN SalePrice END),0) AS avg_price,
-            ROUND(SUM(CASE WHEN DeedType IN('QC','QCDNC','CT','TD') THEN 1 ELSE 0 END)*100.0/COUNT(*),2) AS stress_index
-        FROM martin_transfers
-        WHERE SaleDate IS NOT NULL AND YEAR(SaleDate) BETWEEN 2000 AND 2025
-        GROUP BY YEAR(SaleDate),QUARTER(SaleDate) ORDER BY yr,qtr
-    ")->fetchAll();
+            ROUND(SUM(CASE WHEN SalePrice <= 100 THEN 1 ELSE 0 END)*100.0/COUNT(*),2) AS stress_index
+        FROM martin_transfers mt
+        $landUseJoin
+        WHERE mt.SaleDate IS NOT NULL AND YEAR(mt.SaleDate) BETWEEN 2000 AND 2025
+        $landUseCond
+        GROUP BY YEAR(mt.SaleDate),QUARTER(mt.SaleDate) ORDER BY yr,qtr
+    ");
+    $quarterly->execute($landUseParams);
+    $quarterly = $quarterly->fetchAll();
 
     // ── 3. Stress index ──────────────────────────────────────
-    $stressData = $pdo->query("
+    $stressData = $pdo->prepare("
         SELECT YEAR(SaleDate) AS yr,
-            ROUND(SUM(CASE WHEN DeedType IN('QC','QCDNC') THEN 1 ELSE 0 END)*100.0/COUNT(*),2) AS qc_pct,
-            ROUND(SUM(CASE WHEN DeedType='CT' THEN 1 ELSE 0 END)*100.0/COUNT(*),2) AS ct_pct,
-            ROUND(SUM(CASE WHEN DeedType='TD' THEN 1 ELSE 0 END)*100.0/COUNT(*),2) AS td_pct,
-            ROUND(SUM(CASE WHEN DeedType IN('QC','QCDNC','CT','TD') THEN 1 ELSE 0 END)*100.0/COUNT(*),2) AS total_stress
-        FROM martin_transfers
-        WHERE SaleDate IS NOT NULL AND YEAR(SaleDate) BETWEEN 2000 AND 2025
-        GROUP BY YEAR(SaleDate) ORDER BY yr
-    ")->fetchAll();
-
+            -- Deed-type coding changed around 2020 (old numeric codes vs new WD/QC/CT/TD abbreviations),
+            -- so we classify nominal/non-arm's-length transfers by price instead, consistently across all years.
+            ROUND(SUM(CASE WHEN SalePrice <= 100 THEN 1 ELSE 0 END)*100.0/COUNT(*),2) AS qc_pct,
+            0.00 AS ct_pct,
+            0.00 AS td_pct,
+            ROUND(SUM(CASE WHEN SalePrice <= 100 THEN 1 ELSE 0 END)*100.0/COUNT(*),2) AS total_stress
+        FROM martin_transfers mt
+        $landUseJoin
+        WHERE mt.SaleDate IS NOT NULL AND YEAR(mt.SaleDate) BETWEEN 2000 AND 2025
+        $landUseCond
+        GROUP BY YEAR(mt.SaleDate) ORDER BY yr
+    ");
+    $stressData->execute($landUseParams);
+    $stressData = $stressData->fetchAll();
     // Extract key stress values
     $stressByYear = [];
     foreach ($stressData as $s) { $stressByYear[(int)$s['yr']] = (float)$s['total_stress']; }
@@ -63,7 +81,7 @@ try {
     $stress2021 = $stressByYear[2021] ?? 0;
 
     // ── 4. Price tier shift ──────────────────────────────────
-    $tierShift = $pdo->query("
+    $tierShift = $pdo->prepare("
         SELECT YEAR(SaleDate) AS yr,
             SUM(CASE WHEN SalePrice BETWEEN 10000  AND 200000  THEN 1 ELSE 0 END) AS under_200k,
             SUM(CASE WHEN SalePrice BETWEEN 200001 AND 400000  THEN 1 ELSE 0 END) AS t200_400k,
@@ -72,13 +90,17 @@ try {
             SUM(CASE WHEN SalePrice BETWEEN 1000001 AND 3000000 THEN 1 ELSE 0 END) AS t1m_3m,
             SUM(CASE WHEN SalePrice>3000000 AND SalePrice<30000000 THEN 1 ELSE 0 END) AS over_3m,
             COUNT(CASE WHEN SalePrice>10000 AND SalePrice<30000000 THEN 1 END) AS total
-        FROM martin_transfers
-        WHERE SaleDate IS NOT NULL AND YEAR(SaleDate) BETWEEN 2000 AND 2025 AND DeedType='WD'
-        GROUP BY YEAR(SaleDate) ORDER BY yr
-    ")->fetchAll();
+        FROM martin_transfers mt
+        $landUseJoin
+        WHERE mt.SaleDate IS NOT NULL AND YEAR(mt.SaleDate) BETWEEN 2000 AND 2025 AND mt.SalePrice > 100
+        $landUseCond
+        GROUP BY YEAR(mt.SaleDate) ORDER BY yr
+    ");
+    $tierShift->execute($landUseParams);
+    $tierShift = $tierShift->fetchAll();
 
     // ── 5. Jurisdiction breakdown ────────────────────────────
-    $jurisdictions = $pdo->query("
+    $jurisdictions = $pdo->prepare("
         SELECT COALESCE(NULLIF(TRIM(p.Jurisdiction),''),'Unincorporated') AS jurisdiction,
             COUNT(t.id) AS transactions,
             ROUND(AVG(CASE WHEN t.SalePrice>10000 AND t.SalePrice<30000000 THEN t.SalePrice END),0) AS avg_price,
@@ -86,9 +108,12 @@ try {
         FROM martin_transfers t
         JOIN martin_parcels p ON p.PropertyID=t.PropertyID
         WHERE t.SaleDate IS NOT NULL AND YEAR(t.SaleDate) BETWEEN 2000 AND 2025
+        $landUse2Cond
         GROUP BY COALESCE(NULLIF(TRIM(p.Jurisdiction),''),'Unincorporated')
         ORDER BY transactions DESC LIMIT 10
-    ")->fetchAll();
+    ");
+    $jurisdictions->execute($landUse !== '' ? [':landUse2' => $landUse] : []);
+    $jurisdictions = $jurisdictions->fetchAll();
 
     // ── 6. CRA district history ──────────────────────────────
     $craHistory = $pdo->query("
@@ -146,18 +171,22 @@ try {
     $liqComp  = $hold2008 > 0 ? round($hold2008/$hold2024, 1) : 0;
 
     // ── 9. Top grantors ──────────────────────────────────────
-    $topGrantors = $pdo->query("
+    $topGrantors = $pdo->prepare("
         SELECT Grantor, COUNT(*) AS transactions,
             ROUND(AVG(CASE WHEN SalePrice>0 THEN SalePrice END),0) AS avg_price,
             ROUND(SUM(CASE WHEN SalePrice>0 THEN SalePrice ELSE 0 END),0) AS total_volume,
             MIN(YEAR(SaleDate)) AS first_yr, MAX(YEAR(SaleDate)) AS last_yr
-        FROM martin_transfers
-        WHERE DeedType='WD' AND SalePrice BETWEEN 50000 AND 30000000
-          AND Grantor IS NOT NULL AND Grantor!=''
-          AND YEAR(SaleDate) BETWEEN 2000 AND 2025
-        GROUP BY Grantor HAVING transactions>=10
+        FROM martin_transfers mt
+        $landUseJoin
+        WHERE mt.DeedType='WD' AND mt.SalePrice BETWEEN 50000 AND 30000000
+          AND mt.Grantor IS NOT NULL AND mt.Grantor!=''
+          AND YEAR(mt.SaleDate) BETWEEN 2000 AND 2025
+        $landUseCond
+        GROUP BY mt.Grantor HAVING transactions>=10
         ORDER BY transactions DESC LIMIT 15
-    ")->fetchAll();
+    ");
+    $topGrantors->execute($landUseParams);
+    $topGrantors = $topGrantors->fetchAll();
 
     // ── 10. Support & Resistance Levels ─────────────────────
     // Derived from actual Martin County 30-year price structure

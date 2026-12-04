@@ -1,0 +1,427 @@
+<?php
+header('Content-Type: application/json');
+require_once __DIR__ . '/../includes/db.php';
+set_time_limit(30);
+ini_set('memory_limit', '128M');
+
+$mode = trim($_GET['mode'] ?? 'search');
+
+try {
+    $pdo = getDBConnection();
+    $pdo->exec("SET SESSION sql_mode=''");
+
+    if ($mode === 'search') {
+        $q = trim($_GET['q'] ?? '');
+        if (strlen($q) < 2) {
+            echo json_encode(['success' => true, 'buildings' => []]);
+            exit;
+        }
+        $stmt = $pdo->prepare("
+            SELECT SubdivisionDescription, SiteAddress, SitusCity, COUNT(*) as unit_count
+            FROM martin_parcels
+            WHERE LandUseCode = '0400'
+            AND SubdivisionDescription LIKE :q
+            GROUP BY SubdivisionDescription, SiteAddress, SitusCity
+            HAVING unit_count >= 5
+            ORDER BY unit_count DESC
+            LIMIT 15
+        ");
+        $stmt->execute([':q' => '%' . $q . '%']);
+        echo json_encode(['success' => true, 'buildings' => $stmt->fetchAll()]);
+        exit;
+    }
+
+    if ($mode === 'building') {
+        $name = trim($_GET['name'] ?? '');
+        if ($name === '') {
+            echo json_encode(['success' => false, 'error' => 'Missing building name']);
+            exit;
+        }
+
+        // Basic building info
+        $stmt = $pdo->prepare("
+            SELECT SubdivisionDescription, SiteAddress, SitusCity,
+                COUNT(*) as unit_count,
+                MIN(PropertyID) as sample_property_id
+            FROM martin_parcels
+            WHERE SubdivisionDescription = :name AND LandUseCode = '0400'
+            GROUP BY SubdivisionDescription, SiteAddress, SitusCity
+        ");
+        $stmt->execute([':name' => $name]);
+        $info = $stmt->fetch();
+        if (!$info) {
+            echo json_encode(['success' => false, 'error' => 'Building not found']);
+            exit;
+        }
+
+        // Owner-occupancy mix via homestead exemption (latest year)
+        $stmt = $pdo->prepare("
+            SELECT
+                COUNT(DISTINCT p.PropertyID) as total_units,
+                COUNT(DISTINCT e.PropertyID) as homestead_units
+            FROM martin_parcels p
+            LEFT JOIN martin_exemptions e
+                ON e.PropertyID = p.PropertyID
+                AND e.Exemption = '01'
+                AND e.YearID = (SELECT MAX(YearID) FROM martin_exemptions)
+            WHERE p.SubdivisionDescription = :name AND p.LandUseCode = '0400'
+        ");
+        $stmt->execute([':name' => $name]);
+        $occupancy = $stmt->fetch();
+
+        // Absentee / out-of-state ownership via mailing address
+        $stmt = $pdo->prepare("
+            SELECT
+                COUNT(DISTINCT p.PropertyID) as total_units,
+                COUNT(DISTINCT CASE WHEN pm.MailState IS NOT NULL AND pm.MailState != 'FL' THEN p.PropertyID END) as out_of_state_units
+            FROM martin_parcels p
+            LEFT JOIN martin_parcel_mailing pm ON pm.PropertyID = p.PropertyID
+            WHERE p.SubdivisionDescription = :name AND p.LandUseCode = '0400'
+        ");
+        $stmt->execute([':name' => $name]);
+        $absentee = $stmt->fetch();
+
+        // Sale price trend for this building, by year
+        $stmt = $pdo->prepare("
+            SELECT YEAR(t.SaleDate) as yr,
+                COUNT(*) as sales,
+                ROUND(AVG(CASE WHEN t.SalePrice > 100 THEN t.SalePrice END), 0) as avg_price,
+                SUM(CASE WHEN t.SalePrice <= 100 THEN 1 ELSE 0 END) as nominal_transfers
+            FROM martin_transfers t
+            JOIN martin_parcels p ON p.PropertyID = t.PropertyID
+            WHERE p.SubdivisionDescription = :name AND p.LandUseCode = '0400'
+            AND t.SaleDate IS NOT NULL AND YEAR(t.SaleDate) BETWEEN 2015 AND 2025
+            GROUP BY YEAR(t.SaleDate)
+            ORDER BY yr
+        ");
+        $stmt->execute([':name' => $name]);
+        $priceTrend = $stmt->fetchAll();
+
+        // Unit roster - most recent sale per unit, with mailing info
+        $stmt = $pdo->prepare("
+            SELECT p.PropertyID, p.CondoUnit,
+                pm.Owner1, pm.MailCity, pm.MailState,
+                t.SaleDate as last_sale_date, t.SalePrice as last_sale_price
+            FROM martin_parcels p
+            LEFT JOIN martin_parcel_mailing pm ON pm.PropertyID = p.PropertyID
+            LEFT JOIN (
+                SELECT PropertyID, MAX(SaleDate) as max_date
+                FROM martin_transfers
+                WHERE SalePrice > 100 AND SaleDate != '1901-01-01'
+                GROUP BY PropertyID
+            ) latest ON latest.PropertyID = p.PropertyID
+            LEFT JOIN martin_transfers t ON t.PropertyID = latest.PropertyID AND t.SaleDate = latest.max_date
+            WHERE p.SubdivisionDescription = :name AND p.LandUseCode = '0400'
+            ORDER BY p.CondoUnit
+            LIMIT 100
+        ");
+        $stmt->execute([':name' => $name]);
+        $roster = $stmt->fetchAll();
+
+        echo json_encode([
+            'success'    => true,
+            'info'       => $info,
+            'occupancy'  => $occupancy,
+            'absentee'   => $absentee,
+            'priceTrend' => $priceTrend,
+            'roster'     => $roster,
+        ]);
+        exit;
+    }
+
+    if ($mode === 'new_owners') {
+        $name = trim($_GET['name'] ?? '');
+        $days = max(7, min(365, (int)($_GET['days'] ?? 90)));
+        if ($name === '') {
+            echo json_encode(['success' => false, 'error' => 'Missing building name']);
+            exit;
+        }
+
+        $stmt = $pdo->prepare("
+            SELECT p.CondoUnit, t.SaleDate, t.SalePrice, t.Grantee as new_owner,
+                pm.MailCity, pm.MailState
+            FROM martin_transfers t
+            JOIN martin_parcels p ON p.PropertyID = t.PropertyID
+            LEFT JOIN martin_parcel_mailing pm ON pm.PropertyID = t.PropertyID
+            WHERE p.SubdivisionDescription = :name AND p.LandUseCode = '0400'
+            AND t.SalePrice > 100 AND t.SaleDate != '1901-01-01'
+            AND t.SaleDate >= DATE_SUB(CURDATE(), INTERVAL :days DAY)
+            ORDER BY t.SaleDate DESC
+            LIMIT 50
+        ");
+        $stmt->bindValue(':name', $name);
+        $stmt->bindValue(':days', $days, PDO::PARAM_INT);
+        $stmt->execute();
+
+        echo json_encode(['success' => true, 'newOwners' => $stmt->fetchAll(), 'days' => $days]);
+        exit;
+    }
+
+    if ($mode === 'motivated_sellers') {
+        $name = trim($_GET['name'] ?? '');
+        if ($name === '') {
+            echo json_encode(['success' => false, 'error' => 'Missing building name']);
+            exit;
+        }
+
+        $stmt = $pdo->prepare("
+            SELECT ms.ParcelID, p.CondoUnit, ms.CurrentOwner,
+                ms.SalePrice, ms.JustValue, ms.PremiumPaid,
+                ms.score, ms.score_reasons, ms.yr_bought, ms.days_held,
+                ms.is_llc_owner, ms.Homestead, ms.MailState
+            FROM martin_motivated_sellers ms
+            JOIN martin_parcels p ON p.ParcelID = ms.ParcelID
+            WHERE p.SubdivisionDescription = :name AND ms.LUC = '0400'
+            AND ms.score >= 40
+            ORDER BY ms.score DESC
+            LIMIT 50
+        ");
+        $stmt->execute([':name' => $name]);
+
+        echo json_encode(['success' => true, 'sellers' => $stmt->fetchAll()]);
+        exit;
+    }
+
+    if ($mode === 'condo_matches') {
+        $name = trim($_GET['name'] ?? '');
+        if ($name === '') {
+            echo json_encode(['success' => false, 'error' => 'Missing building name']);
+            exit;
+        }
+
+        // This building's motivated sellers, with the extra fields needed for matching
+        $stmt = $pdo->prepare("
+            SELECT ms.ParcelID, p.CondoUnit, ms.CurrentOwner,
+                ms.SalePrice, ms.SiteCity, ms.price_tier,
+                ms.score, ms.score_reasons
+            FROM martin_motivated_sellers ms
+            JOIN martin_parcels p ON p.ParcelID = ms.ParcelID
+            WHERE p.SubdivisionDescription = :name AND ms.LUC = '0400'
+            AND ms.score >= 40
+            ORDER BY ms.score DESC
+            LIMIT 50
+        ");
+        $stmt->execute([':name' => $name]);
+        $sellers = $stmt->fetchAll();
+
+        // All condo-preferring buyers, loaded once
+        $allBuyers = $pdo->query("
+            SELECT BuyerName, IsEntity, PurchasesSince2020, LastBuy,
+                AvgPrice, MinPrice, MaxPrice, PriceTier,
+                PrimaryCity, Cities, BuyScore, MailState
+            FROM martin_motivated_buyers
+            WHERE LandUsePreference = '0400 Residential Condo'
+            AND BuyScore >= 30
+            ORDER BY BuyScore DESC
+        ")->fetchAll();
+
+        foreach ($sellers as &$s) {
+            $sCity  = $s['SiteCity'];
+            $sTier  = $s['price_tier'];
+            $sPrice = floatval($s['SalePrice']);
+            $scored = [];
+
+            foreach ($allBuyers as $b) {
+                $ms = 0;
+                if ($b['PrimaryCity'] === $sCity || strpos($b['Cities'] ?? '', $sCity) !== false) $ms += 40;
+                if ($b['MinPrice'] <= $sPrice && $b['MaxPrice'] >= $sPrice) {
+                    $mid = ($b['MinPrice'] + $b['MaxPrice']) / 2;
+                    $range = max($b['MaxPrice'] - $b['MinPrice'], 1);
+                    $closeness = 1 - (abs($sPrice - $mid) / ($range / 2));
+                    $ms += 20 + round(20 * max(0, $closeness));
+                } else {
+                    $gap = $sPrice < $b['MinPrice'] ? $b['MinPrice'] - $sPrice : $sPrice - $b['MaxPrice'];
+                    if ($gap <= 25000) $ms += 10;
+                }
+                $lastBuy = $b['LastBuy'] ? strtotime($b['LastBuy']) : 0;
+                $ms += $lastBuy > strtotime('-12 months') ? 10 : 5;
+                if ($b['BuyScore'] >= 70) $ms += 10;
+
+                if ($ms >= 30) $scored[] = array_merge($b, ['match_score' => $ms]);
+            }
+            usort($scored, fn($a, $b) => $b['match_score'] - $a['match_score']);
+            $s['matched_buyers'] = array_slice($scored, 0, 3);
+        }
+
+        echo json_encode([
+            'success' => true,
+            'sellers' => $sellers,
+            'total_condo_buyers' => count($allBuyers),
+        ]);
+        exit;
+    }
+
+    if ($mode === 'owner_portfolio') {
+        $name = trim($_GET['name'] ?? '');
+        if ($name === '') {
+            echo json_encode(['success' => false, 'error' => 'Missing building name']);
+            exit;
+        }
+        $stmt = $pdo->prepare("
+            SELECT o.OwnerType, o.OwnerFirstName, o.OwnerLastName, m.MailAddress
+            FROM martin_parcels p
+            JOIN martin_owners o ON o.PropertyID = p.PropertyID AND o.IsPrimaryFlag = '1'
+            LEFT JOIN martin_parcel_mailing m ON m.PropertyID = p.PropertyID
+            WHERE p.SubdivisionDescription = :name AND p.LandUseCode = '0400'
+        ");
+        $stmt->execute([':name' => $name]);
+        $rows = $stmt->fetchAll();
+
+        $totalUnits = count($rows);
+        $groups = [];
+
+        foreach ($rows as $r) {
+            if (in_array($r['OwnerType'], ['Organization', 'Trust'])) {
+                $last = trim($r['OwnerLastName'] ?? '');
+                if ($last === '') continue;
+                $canon = strtoupper($last);
+                $display = $last;
+                $type = $r['OwnerType'];
+            } else {
+                $first = trim($r['OwnerFirstName'] ?? '');
+                $last = trim($r['OwnerLastName'] ?? '');
+                if ($first === '' || $last === '') continue;
+                $addr = strtoupper(trim($r['MailAddress'] ?? ''));
+                if ($addr === '') continue;
+                $canon = strtoupper($first . ' ' . $last) . ' | ' . $addr;
+                $display = $first . ' ' . $last;
+                $type = 'Individual';
+            }
+            if (!isset($groups[$canon])) {
+                $groups[$canon] = ['display' => $display, 'type' => $type, 'units_in_building' => 0];
+            }
+            $groups[$canon]['units_in_building']++;
+        }
+
+        $entStmt = $pdo->prepare("
+            SELECT county_count, counties_list, mart_parcels, total_txn
+            FROM entity_intelligence WHERE canonical_name = :cn
+        ");
+        $owners = [];
+        foreach ($groups as $canon => $g) {
+            $entStmt->execute([':cn' => $canon]);
+            $ent = $entStmt->fetch();
+            $owners[] = [
+                'display_name' => $g['display'],
+                'entity_type' => $g['type'],
+                'units_in_building' => $g['units_in_building'],
+                'pct_of_building' => $totalUnits > 0 ? round($g['units_in_building'] / $totalUnits * 100, 1) : 0,
+                'is_bulk_owner' => $ent && (int)$ent['mart_parcels'] >= 2,
+                'county_wide_parcels' => $ent ? (int)$ent['mart_parcels'] : $g['units_in_building'],
+                'counties_list' => $ent ? $ent['counties_list'] : 'Martin',
+            ];
+        }
+
+        usort($owners, fn($a, $b) => $b['units_in_building'] - $a['units_in_building']);
+
+        echo json_encode([
+            'success' => true,
+            'total_units' => $totalUnits,
+            'unique_owners' => count($owners),
+            'owners' => $owners,
+        ]);
+        exit;
+    }
+    if ($mode === 'stress_index') {
+    if ($mode === 'owner_portfolio') {
+        $name = trim($_GET['name'] ?? '');
+        if ($name === '') {
+            echo json_encode(['success' => false, 'error' => 'Missing building name']);
+            exit;
+        }
+        $stmt = $pdo->prepare("
+            SELECT o.OwnerType, o.OwnerFirstName, o.OwnerLastName, m.MailAddress
+            FROM martin_parcels p
+            JOIN martin_owners o ON o.PropertyID = p.PropertyID AND o.IsPrimaryFlag = '1'
+            LEFT JOIN martin_parcel_mailing m ON m.PropertyID = p.PropertyID
+            WHERE p.SubdivisionDescription = :name AND p.LandUseCode = '0400'
+        ");
+        $stmt->execute([':name' => $name]);
+        $rows = $stmt->fetchAll();
+
+        $totalUnits = count($rows);
+        $groups = [];
+
+        foreach ($rows as $r) {
+            if (in_array($r['OwnerType'], ['Organization', 'Trust'])) {
+                $last = trim($r['OwnerLastName'] ?? '');
+                if ($last === '') continue;
+                $canon = strtoupper($last);
+                $display = $last;
+                $type = $r['OwnerType'];
+            } else {
+                $first = trim($r['OwnerFirstName'] ?? '');
+                $last = trim($r['OwnerLastName'] ?? '');
+                if ($first === '' || $last === '') continue;
+                $addr = strtoupper(trim($r['MailAddress'] ?? ''));
+                if ($addr === '') continue;
+                $canon = strtoupper($first . ' ' . $last) . ' | ' . $addr;
+                $display = $first . ' ' . $last;
+                $type = 'Individual';
+            }
+            if (!isset($groups[$canon])) {
+                $groups[$canon] = ['display' => $display, 'type' => $type, 'units_in_building' => 0];
+            }
+            $groups[$canon]['units_in_building']++;
+        }
+
+        $entStmt = $pdo->prepare("
+            SELECT county_count, counties_list, mart_parcels, total_txn
+            FROM entity_intelligence WHERE canonical_name = :cn
+        ");
+        $owners = [];
+        foreach ($groups as $canon => $g) {
+            $entStmt->execute([':cn' => $canon]);
+            $ent = $entStmt->fetch();
+            $owners[] = [
+                'display_name' => $g['display'],
+                'entity_type' => $g['type'],
+                'units_in_building' => $g['units_in_building'],
+                'pct_of_building' => $totalUnits > 0 ? round($g['units_in_building'] / $totalUnits * 100, 1) : 0,
+                'is_bulk_owner' => $ent && (int)$ent['mart_parcels'] >= 2,
+                'county_wide_parcels' => $ent ? (int)$ent['mart_parcels'] : $g['units_in_building'],
+                'counties_list' => $ent ? $ent['counties_list'] : 'Martin',
+            ];
+        }
+
+        usort($owners, fn($a, $b) => $b['units_in_building'] - $a['units_in_building']);
+
+        echo json_encode([
+            'success' => true,
+            'total_units' => $totalUnits,
+            'unique_owners' => count($owners),
+            'owners' => $owners,
+        ]);
+        exit;
+    }
+        $name = trim($_GET['name'] ?? '');
+        if ($name === '') {
+            echo json_encode(['success' => false, 'error' => 'Missing building name']);
+            exit;
+        }
+
+        $stmt = $pdo->prepare("
+            SELECT YEAR(t.SaleDate) as yr,
+                COUNT(*) as transactions,
+                SUM(CASE WHEN t.SalePrice <= 100 THEN 1 ELSE 0 END) as nominal_transfers,
+                ROUND(SUM(CASE WHEN t.SalePrice <= 100 THEN 1 ELSE 0 END) * 100.0 / COUNT(*), 1) as stress_pct
+            FROM martin_transfers t
+            JOIN martin_parcels p ON p.PropertyID = t.PropertyID
+            WHERE p.SubdivisionDescription = :name AND p.LandUseCode = '0400'
+            AND t.SaleDate IS NOT NULL AND t.SaleDate != '1901-01-01'
+            AND YEAR(t.SaleDate) BETWEEN 2015 AND 2025
+            GROUP BY YEAR(t.SaleDate)
+            ORDER BY yr
+        ");
+        $stmt->execute([':name' => $name]);
+
+        echo json_encode(['success' => true, 'stress' => $stmt->fetchAll()]);
+        exit;
+    }
+
+    echo json_encode(['success' => false, 'error' => 'Invalid mode']);
+
+} catch (PDOException $e) {
+    http_response_code(500);
+    echo json_encode(['success' => false, 'error' => $e->getMessage()]);
+}

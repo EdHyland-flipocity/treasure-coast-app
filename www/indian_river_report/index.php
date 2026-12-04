@@ -55,9 +55,36 @@
     <button class="mode-btn active" data-mode="report">📊 Market Report</button>
     <button class="mode-btn" data-mode="flips">⚡ Flip Tracker</button>
     <button class="mode-btn" data-mode="owners">👤 Owner Search</button>
+    <button class="mode-btn" data-mode="sales">📋 Sales Registry</button>
   </div>
 
   <!-- REPORT MODE -->
+  <div id="salesMode" style="display:none">
+    <section class="chart-section wide">
+      <div class="section-header">
+        <div class="section-num">📋</div>
+        <div>
+          <div class="section-title">Sales Registry</div>
+          <div class="section-sub">Search all recorded sales by Parcel ID or Owner / Grantor / Grantee name — mailing address shown reflects current owner of record, not necessarily the buyer/seller at time of each historical sale</div>
+        </div>
+      </div>
+      <div class="filter-row" style="display:flex;gap:12px;margin-bottom:16px;flex-wrap:wrap;">
+        <div style="flex:1;min-width:200px;">
+          <label class="filter-label">Parcel ID</label>
+          <input type="text" id="salesParcelId" class="filter-input" placeholder="e.g. 41152">
+        </div>
+        <div style="flex:2;min-width:240px;">
+          <label class="filter-label">Owner / Grantor / Grantee Name</label>
+          <input type="text" id="salesName" class="filter-input" placeholder="Search name...">
+        </div>
+        <div style="align-self:flex-end;">
+          <button id="salesSearchBtn" class="mode-btn active" style="height:38px;">🔍 Search Sales</button>
+        </div>
+      </div>
+      <div id="salesResults"></div>
+      <div id="salesPagination" style="margin-top:12px;"></div>
+    </section>
+  </div>
   <div id="reportMode">
 
     <section class="chart-section wide">

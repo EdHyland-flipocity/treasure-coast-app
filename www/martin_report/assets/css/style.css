@@ -225,3 +225,83 @@ body::before{content:'';position:fixed;inset:0;background-image:radial-gradient(
 ::-webkit-scrollbar-thumb{background:var(--navy-border);border-radius:3px}
 ::-webkit-scrollbar-thumb:hover{background:var(--steel)}
 @media(max-width:768px){.report-main,.page-hero,.topnav{padding-left:16px;padding-right:16px}.kpi-strip{grid-template-columns:repeat(2,1fr)}.sr-grid{grid-template-columns:1fr}.portfolio-nav{gap:4px}.section-header{flex-direction:column}.insight-badge{margin-left:0}}
+
+/* ── Print / PDF Export ── */
+@media print {
+    * {
+        -webkit-print-color-adjust: exact !important;
+        print-color-adjust: exact !important;
+        box-sizing: border-box !important;
+    }
+
+    html, body {
+        width: 100% !important;
+        max-width: 100% !important;
+        overflow: hidden !important;
+        background: #ffffff !important;
+    }
+
+    /* Hide interactive/non-content elements */
+    .topnav-meta,
+    .live-indicator,
+    .topnav-timestamp,
+    .ticker-bar,
+    button,
+    .export-btn,
+    .pdf-btn {
+        display: none !important;
+    }
+
+    /* Force all containers to page width */
+    .app-shell,
+    .main-content,
+    .chart-section,
+    .chart-card,
+    .chart-container,
+    .chart-wrap,
+    .report-section,
+    section,
+    .page-content {
+        width: 100% !important;
+        max-width: 100% !important;
+        overflow: hidden !important;
+        page-break-inside: avoid;
+    }
+
+    /* Force canvas to scale down */
+    canvas {
+        max-width: 100% !important;
+        width: 100% !important;
+        height: auto !important;
+    }
+
+    /* Page breaks between sections */
+    .chart-section {
+        page-break-inside: avoid;
+        page-break-after: auto;
+    }
+
+    @page {
+        size: letter landscape;
+        margin: 0.4in;
+    }
+}
+
+/* ── Chart wrap print heights ── */
+@media print {
+    .chart-wrap {
+        height: 350px !important;
+        width: 100% !important;
+        max-width: 100% !important;
+        overflow: hidden !important;
+        position: relative !important;
+    }
+    .chart-wrap.tall {
+        height: 420px !important;
+    }
+    canvas {
+        width: 100% !important;
+        height: 100% !important;
+        max-width: 100% !important;
+    }
+}

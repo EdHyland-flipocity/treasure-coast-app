@@ -65,6 +65,7 @@ try {
                 MAX(gain_pct) as best_flip_pct,
                 ROUND(SUM(gain_dollars)/1000000000,2) as total_value_b
             FROM indian_river_flip_pairs
+            WHERE is_bulk_sale = 0
         ")->fetch();
 
         // Stress by year (all deed types)
@@ -211,9 +212,105 @@ try {
             'pages'   => (int)ceil($totalCount/$perPage),
             'owners'  => $rows->fetchAll(),
         ]);
-    }
 
-} catch(PDOException $e) {
+    } elseif ($mode === 'parcel_detail') {
+        $parcelId = trim($_GET['parcel_id'] ?? '');
+        if ($parcelId === '') { echo json_encode(['success'=>false,'error'=>'Missing parcel_id']); exit; }
+        $stmt = $pdo->prepare("
+            SELECT ParcelID, SaleDate, SalePrice, DeedType, QualCode, col14, Grantor, Grantee
+            FROM indian_river_sales
+            WHERE ParcelID = :pid
+            ORDER BY SaleDate DESC
+            LIMIT 20
+        ");
+        $stmt->execute([':pid' => $parcelId]);
+        $sales = $stmt->fetchAll();
+        echo json_encode(['success'=>true, 'mode'=>'parcel_detail', 'parcel_id'=>$parcelId, 'sales'=>$sales]);
+    } elseif ($mode === 'owner_detail') {
+        $parcelId = trim($_GET['parcel_id'] ?? '');
+        $buyerName = trim($_GET['buyer'] ?? '');
+        if ($parcelId === '' && $buyerName === '') { echo json_encode(['success'=>false,'error'=>'Missing parcel_id or buyer']); exit; }
+
+        $owner = null;
+        if ($parcelId !== '') {
+            $stmt = $pdo->prepare("SELECT * FROM indian_river_owners WHERE ParcelID = :pid AND PrimaryOwner = 'Y' LIMIT 1");
+            $stmt->execute([':pid' => $parcelId]);
+            $owner = $stmt->fetch();
+        }
+        if (!$owner && $buyerName !== '') {
+            $stmt = $pdo->prepare("SELECT * FROM indian_river_owners WHERE OwnerName = :name AND PrimaryOwner = 'Y' LIMIT 1");
+            $stmt->execute([':name' => $buyerName]);
+            $owner = $stmt->fetch();
+        }
+
+        $lookupName = $owner['OwnerName'] ?? $buyerName;
+        $purchases = [];
+        $summary = ['total_purchases' => 0, 'avg_price' => null, 'last_sale_date' => null];
+        if ($lookupName !== '') {
+            $stmt = $pdo->prepare("
+                SELECT ParcelID, SaleDate, SalePrice
+                FROM indian_river_sales
+                WHERE Grantee = :name AND DeedType = 'WD' AND SalePrice > 10000
+                ORDER BY SaleDate DESC LIMIT 10
+            ");
+            $stmt->execute([':name' => $lookupName]);
+            $purchases = $stmt->fetchAll();
+
+            $stmt = $pdo->prepare("
+                SELECT COUNT(*) AS total_purchases, ROUND(AVG(SalePrice)) AS avg_price, MAX(SaleDate) AS last_sale_date
+                FROM indian_river_sales
+                WHERE Grantee = :name AND DeedType = 'WD' AND SalePrice > 10000
+            ");
+            $stmt->execute([':name' => $lookupName]);
+            $summary = $stmt->fetch();
+        }
+
+        echo json_encode([
+            'success' => true, 'mode' => 'owner_detail',
+            'owner' => $owner, 'lookup_name' => $lookupName,
+            'summary' => $summary, 'purchases' => $purchases,
+        ]);
+        } elseif ($mode === 'sales_registry') {
+        $parcelId = trim($_GET['parcel_id'] ?? '');
+        $name     = trim($_GET['name'] ?? '');
+        $page     = max(1, (int)($_GET['page'] ?? 1));
+        $perPage  = 25;
+        $offset   = ($page - 1) * $perPage;
+
+        $cond = [];
+        $params = [];
+        if ($parcelId !== '') { $cond[] = 's.ParcelID LIKE :pid'; $params[':pid'] = '%'.$parcelId.'%'; }
+        if ($name !== '') {
+            $cond[] = '(s.Grantor LIKE :n1 OR s.Grantee LIKE :n2)';
+            $params[':n1'] = '%'.$name.'%';
+            $params[':n2'] = '%'.$name.'%';
+        }
+        $w = $cond ? 'WHERE '.implode(' AND ', $cond) : '';
+
+        $total = $pdo->prepare("SELECT COUNT(*) FROM indian_river_sales s $w");
+        $total->execute($params);
+        $totalCount = (int)$total->fetchColumn();
+
+        $rows = $pdo->prepare("
+            SELECT s.ParcelID, s.SaleDate, s.SalePrice, s.DeedType, s.Grantor, s.Grantee,
+                o.Address1 AS mail_address, o.City AS mail_city, o.State AS mail_state, o.Zip AS mail_zip
+            FROM indian_river_sales s
+            LEFT JOIN indian_river_owners o ON o.ParcelID = s.ParcelID AND o.PrimaryOwner = 'Y'
+            $w
+            ORDER BY s.SaleDate DESC
+            LIMIT $perPage OFFSET $offset
+        ");
+        $rows->execute($params);
+
+        echo json_encode([
+            'success' => true,
+            'total'   => $totalCount,
+            'page'    => $page,
+            'pages'   => (int)ceil($totalCount/$perPage),
+            'sales'   => $rows->fetchAll(),
+        ]);
+    }
+} catch(PDOException  $e) {
     http_response_code(500);
     echo json_encode(['success'=>false,'error'=>$e->getMessage()]);
 }

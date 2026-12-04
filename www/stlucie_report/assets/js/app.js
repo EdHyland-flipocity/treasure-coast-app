@@ -1,337 +1,494 @@
 'use strict';
 
+if (typeof Chart !== 'undefined') {
+    Chart.defaults.responsive = true;
+    Chart.defaults.maintainAspectRatio = false;
+}
 Chart.defaults.color = '#5C7088';
 Chart.defaults.borderColor = '#1B2D4F';
 Chart.defaults.font.family = "'Montserrat', system-ui, sans-serif";
+Chart.defaults.font.size = 11;
 
-const FMT = {
-    price: v => v >= 1000000 ? '$' + (v/1000000).toFixed(2) + 'M' : '$' + Math.round(v/1000) + 'K',
-    num:   v => v ? v.toLocaleString() : '—',
-    pct:   v => (v > 0 ? '+' : '') + v + '%',
+const C = {
+    teal:    '#2ABFB0', tealL:   '#5ED8CC', tealA:   'rgba(42,191,176,0.15)',
+    coral:   '#E8823A', coralL:  '#F0A868', coralA:  'rgba(232,130,58,0.15)',
+    gold:    '#C9A84C', goldL:   '#E8C97E', goldA:   'rgba(201,168,76,0.15)',
+    amber:   '#D4A017', amberL:  '#F0C040', amberA:  'rgba(212,160,23,0.15)',
+    violet:  '#8B5CF6', violetL: '#A78BFA', violetA: 'rgba(139,92,246,0.15)',
+    emerald: '#10B981', emeraldL:'#34D399', emeraldA:'rgba(16,185,129,0.15)',
+    red:     '#EF4444', redL:    '#FCA5A5', redA:    'rgba(239,68,68,0.15)',
 };
 
-setInterval(() => {
-    const el = document.getElementById('timestamp');
-    if (el) el.textContent = new Date().toTimeString().slice(0,8);
-}, 1000);
+function fmtM(n) {
+    const v = parseFloat(n)||0;
+    if (Math.abs(v)>=1e9)  return '$'+(v/1e9).toFixed(1)+'B';
+    if (Math.abs(v)>=1e6)  return '$'+(v/1e6).toFixed(1)+'M';
+    if (Math.abs(v)>=1000) return '$'+(v/1000).toFixed(0)+'K';
+    return '$'+Math.round(v).toLocaleString();
+}
+function fmtNum(n)  { return Math.round(parseFloat(n)||0).toLocaleString(); }
+function fmtPct(n)  { return (parseFloat(n)||0).toFixed(1)+'%'; }
+function fmtPrice(n){ return '$'+Math.round(parseFloat(n)||0).toLocaleString(); }
 
+function animateCount(el, target, fmt) {
+    if (!el) return;
+    const steps=60, dur=1000, delta=target/steps;
+    let cur=0, cnt=0;
+    const t=setInterval(()=>{
+        cnt++; cur+=delta;
+        const v=cnt>=steps?target:cur;
+        el.textContent=fmt?fmt(v):Math.round(v).toLocaleString();
+        if(cnt>=steps)clearInterval(t);
+    }, dur/steps);
+}
+
+const tooltipDef = {
+    backgroundColor:'#111D33', borderColor:'#1B2D4F', borderWidth:1,
+    padding:10, titleFont:{size:12,weight:'600'}, bodyFont:{size:11},
+};
+
+// ── Populate S/R Panel (flat 4-child structure matching St. Lucie's CSS grid) ──
+function buildSRPanel(sr, findings) {
+    if (!sr) return;
+    const fmt = p => fmtPrice(p);
+
+    const supEl = document.getElementById('supportLevels');
+    if (supEl && sr.support) {
+        supEl.innerHTML = sr.support.map(s => {
+            const isCurrent = s.strength === 'current';
+            const isMajor   = s.strength === 'major';
+            return `<div class="sr-level${isCurrent?' current':isMajor?' s-major':''}">
+                <div class="sr-dot support${isCurrent?' pulse':''}"></div>
+                <div class="sr-level-price">${fmt(s.price)}</div>
+                <div class="sr-level-label">${s.label}</div>
+                <div class="sr-level-note">${s.note}</div>
+            </div>`;
+        }).join('');
+    }
+
+    const resEl = document.getElementById('resistanceLevels');
+    if (resEl && sr.resistance) {
+        resEl.innerHTML = sr.resistance.map(r => {
+            const isCurrent = r.strength === 'current';
+            const isTarget  = r.strength === 'target';
+            const isMajor   = r.strength === 'major';
+            return `<div class="sr-level${isCurrent?' current':isMajor?' s-major':''}">
+                <div class="sr-dot resist${isCurrent?' pulse':''}${isTarget?' target':''}"></div>
+                <div class="sr-level-price">${fmt(r.price)}</div>
+                <div class="sr-level-label">${r.label}</div>
+                <div class="sr-level-note">${r.note}</div>
+            </div>`;
+        }).join('');
+    }
+
+    const pvEl = document.getElementById('pivotBox');
+    if (pvEl && sr.pivot) {
+        const p = sr.pivot;
+        const biasClass = (sr.bias||'ranging').toLowerCase();
+        pvEl.innerHTML = `
+            <div class="pivot-title">${p.year} Annual Pivot Point</div>
+            <div class="pivot-main">${fmt(p.pp)}</div>
+            <div class="pivot-levels">
+                <div class="pivot-row r"><span class="pivot-key">R2</span><span class="pivot-val">${fmt(p.r2)}</span><span class="pivot-desc">Breakout target</span></div>
+                <div class="pivot-row r"><span class="pivot-key">R1</span><span class="pivot-val">${fmt(p.r1)}</span><span class="pivot-desc">First resistance</span></div>
+                <div class="pivot-row p"><span class="pivot-key">PP</span><span class="pivot-val">${fmt(p.pp)}</span><span class="pivot-desc">Pivot &mdash; current ceiling</span></div>
+                <div class="pivot-row s"><span class="pivot-key">S1</span><span class="pivot-val">${fmt(p.s1)}</span><span class="pivot-desc">First support</span></div>
+                <div class="pivot-row s"><span class="pivot-key">S2</span><span class="pivot-val">${fmt(p.s2)}</span><span class="pivot-desc">Second support</span></div>
+            </div>
+            <div class="pivot-signal">
+                <span class="signal-dot ${biasClass}"></span>
+                Current Bias: <strong>${sr.bias||'RANGING'}</strong> &mdash; price between S1 and PP
+            </div>`;
+    }
+
+    if (sr.support && sr.resistance) {
+        const s1 = sr.support[3]?.price || 0;
+        const r1 = sr.resistance[0]?.price || 0;
+        const r2 = sr.resistance[1]?.price || 0;
+        const el = id => document.getElementById(id);
+        if(el('actionBuy'))    el('actionBuy').textContent    = `Below ${fmt(s1)} — deep value accumulation zone`;
+        if(el('actionHold'))   el('actionHold').textContent   = `${fmt(s1)} – ${fmt(r1)}`;
+        if(el('actionCaution'))el('actionCaution').textContent= `${fmt(r1)} – ${fmt(r2)}`;
+        if(el('actionSell'))   el('actionSell').textContent   = `Above ${fmt(r2)} — peak zone`;
+    }
+}
+
+// ── Load Data ───────────────────────────────────────────────
 async function loadData() {
-    const res  = await fetch('api/data.php');
-    const data = await res.json();
-    if (!data.success) { console.error(data.error); return; }
+    try {
+        const landUse = document.getElementById('landUseFilter')?.value || '';
+        const res  = await fetch('api/data.php?land_use=' + encodeURIComponent(landUse));
+        const json = await res.json();
+        if (!json.success) { console.error(json.error); return; }
 
-    renderKPIs(data.summary, data.quarterly);
-    renderChart01(data.quarterly);
-    renderChart03(data.outOfState);
-    renderChart04(data.buyerOrigin);
-    renderChart05(data.bedrooms);
-    renderChart06(data.cities);
-    renderChart07(data.yearBuilt);
-    renderChart08(data.sqft);
-    renderMotivatedTable(data.motivated);
+        const f = json.findings || {};
+
+        // Hero tags + KPIs (computed from actual response, not hardcoded)
+        const totalTxns = (json.priceCycle||[]).reduce((sum,d)=>sum+(parseInt(d.transactions)||0),0);
+        const maxParcels = Math.max(0, ...(json.priceCycle||[]).map(d=>parseInt(d.unique_parcels)||0));
+
+        const tagTotal = document.getElementById('tagTotal');
+        if (tagTotal) tagTotal.textContent = fmtNum(totalTxns)+' Transactions';
+        const tagParcels = document.getElementById('tagParcels');
+        if (tagParcels) tagParcels.textContent = fmtNum(maxParcels)+'+ Unique Parcels (peak yr)';
+        const brandSub = document.getElementById('brandSub');
+        if (brandSub) brandSub.textContent = fmtNum(totalTxns)+' Transactions · 2009–2025 · Institutional-Grade Intelligence';
+
+        animateCount(document.getElementById('kpiTotal'), totalTxns);
+        animateCount(document.getElementById('kpiAvgLatest'), parseFloat(f.p2024)||0, v=>fmtM(v));
+        animateCount(document.getElementById('kpiStress'), parseFloat(f.stress_2025)||0, v=>v.toFixed(1)+'%');
+
+        const dropEl = document.getElementById('kpiDrop');
+        if (dropEl) dropEl.textContent = Math.abs(f.drop_pct||0)+'%';
+
+        const gainEl = document.getElementById('kpiGain');
+        if (gainEl) gainEl.textContent = '+'+(f.recovery_pct||0)+'%';
+
+        const liqEl  = document.getElementById('kpiLiq');
+        if (liqEl)  liqEl.textContent  = (f.liq_compression||'—')+'×';
+
+        const subEl  = document.getElementById('kpiDropSub');
+        if (subEl && f.trough_yr && f.peak_yr)
+            subEl.textContent = f.trough_yr+' low → '+f.peak_yr+' high avg price';
+
+        const liqIns = document.getElementById('liqInsight');
+        if (liqIns && f.hold_crisis && f.hold_current)
+            liqIns.innerHTML = '<span class="insight-icon">&#9679;</span> 2009-11 baseline: '+f.hold_crisis+'yr avg hold · Current: '+f.hold_current+'yr — '+f.liq_compression+'× compression';
+
+        const stIns = document.getElementById('stressInsight');
+        if (stIns && f.stress_2025)
+            stIns.textContent = 'Current nominal-transfer ratio: '+f.stress_2025+'%';
+
+        buildStressAnnotations(f);
+        buildSRPanel(json.srLevels, f);
+
+        const ffEl = document.getElementById('findingsFooterText');
+        if (ffEl && f.trough_yr && f.peak_yr)
+            ffEl.textContent = `From a ${f.trough_yr} low of ${fmtM(f.trough_price)} to a ${f.peak_yr} high of ${fmtM(f.peak_price)} — a ${f.recovery_pct}% climb — St. Lucie's reliable 2009+ data shows steady, sustained appreciation rather than a boom-bust cycle. Liquidity has compressed ${f.liq_compression}× from its slowest period.`;
+
+        buildChart1(json.priceCycle, json.srLevels);
+        buildChart2(json.stress);
+        buildChart3(json.quarterly);
+        buildChart4(json.tierShift);
+        buildChart5(json.jurisdictions);
+        buildChart7(json.buildingVintage);
+        buildChartLiq(json.liquidity);
+        buildGrantorTable(json.topGrantors);
+
+    } catch(e) { console.error('Data load failed:', e); }
 }
 
-function renderKPIs(s, quarterly) {
-    document.getElementById('kpiTotal').textContent   = FMT.num(s.total_sales);
-    document.getElementById('kpiAvg').textContent     = FMT.price(s.avg_price);
-    document.getElementById('kpiParcels').textContent = FMT.num(s.unique_parcels);
-    document.getElementById('kpiOOS').textContent     = FMT.num(s.out_of_state_buyers);
-    document.getElementById('kpiOOSPct').textContent  = s.oos_pct + '% of all buyers';
+function buildStressAnnotations(f) {
+    const el = document.getElementById('stressAnnotations');
+    if (!el) return;
+    const items = [
+        { yr:'2009', val:f.stress_2009?f.stress_2009+'%':'—', label:'Start of reliable data', cls:'amber' },
+        { yr:'2021', val:f.stress_2021?f.stress_2021+'%':'—', label:'Boom-era reading', cls:'green' },
+        { yr:'2025', val:f.stress_2025?f.stress_2025+'%':'—', label:'Current — monitor closely', cls:'amber' },
+    ];
+    el.innerHTML = items.map(i=>`
+        <div class="annotation ${i.cls}">
+            <div class="ann-year">${i.yr}</div>
+            <div class="ann-val">${i.val}</div>
+            <div class="ann-label">${i.label}</div>
+        </div>`).join('');
+}
 
-    const prices = quarterly.map(q => parseFloat(q.avg_price)).filter(Boolean);
-    const peak   = Math.max(...prices);
-    const peakQ  = quarterly[prices.indexOf(peak)];
-    document.getElementById('kpiPeak').textContent     = FMT.price(peak);
-    document.getElementById('kpiPeakLabel').textContent = peakQ?.label || '—';
+// ── Chart 1: Price Cycle + S/R Overlays ─────────────────────
+function buildChart1(data, sr) {
+    const ctx = document.getElementById('chart1');
+    if (!ctx||!data) return;
+    const existingChart = Chart.getChart(ctx);
+    if (existingChart) existingChart.destroy();
+    const years     = data.map(d=>String(d.yr));
+    const avgPrices = data.map(d=>parseFloat(d.avg_price)||0);
+    const volumes   = data.map(d=>parseInt(d.transactions)||0);
+    const stress    = data.map(d=>parseFloat(d.stress_index)||0);
 
-    // 2026 vs 2025 trend
-    const q2025 = quarterly.filter(q => q.yr === '2025').map(q => parseFloat(q.avg_price));
-    const q2026 = quarterly.filter(q => q.yr === '2026').map(q => parseFloat(q.avg_price));
-    if (q2025.length && q2026.length) {
-        const avg2025 = q2025.reduce((a,b)=>a+b,0)/q2025.length;
-        const avg2026 = q2026.reduce((a,b)=>a+b,0)/q2026.length;
-        const pct = Math.round((avg2026-avg2025)/avg2025*100*10)/10;
-        document.getElementById('kpiTrend').textContent = FMT.pct(pct);
+    const srAnn = {};
+    if (sr) {
+        const supColors = ['rgba(16,185,129,0.5)','rgba(16,185,129,0.5)','rgba(16,185,129,0.6)','rgba(16,185,129,0.9)'];
+        const supWidths = [1.5,1.5,1.5,2.5];
+        (sr.support||[]).forEach((s,i)=>{
+            srAnn[`sup_${i}`]={type:'line',yMin:s.price,yMax:s.price,
+                borderColor:supColors[i],borderWidth:supWidths[i],borderDash:[6,4],
+                label:{display:true,content:`S${4-i} · ${fmtM(s.price)}`,position:'start',
+                    color:`rgba(52,211,153,${0.6+i*0.1})`,font:{size:8.5,weight:'600',family:"'Space Mono'"},
+                    backgroundColor:'rgba(8,14,26,0.85)',padding:{x:6,y:3},borderRadius:3,xAdjust:8}};
+        });
+        const resColors=['rgba(232,130,58,0.5)','rgba(232,130,58,0.9)','rgba(232,130,58,0.4)','rgba(232,130,58,0.5)'];
+        const resWidths=[1.5,2.5,1.5,1.5];
+        const resDash=[[6,4],[6,4],[3,6],[6,4]];
+        (sr.resistance||[]).forEach((r,i)=>{
+            srAnn[`res_${i}`]={type:'line',yMin:r.price,yMax:r.price,
+                borderColor:resColors[i],borderWidth:resWidths[i],borderDash:resDash[i],
+                label:{display:true,content:`R${i+1} · ${fmtM(r.price)}`,position:'end',
+                    color:`rgba(240,168,104,${0.6+i*0.1})`,font:{size:8.5,weight:'600',family:"'Space Mono'"},
+                    backgroundColor:'rgba(8,14,26,0.85)',padding:{x:6,y:3},borderRadius:3,xAdjust:-8}};
+        });
+        if (sr.pivot) {
+            srAnn['pivot']={type:'line',yMin:sr.pivot.pp,yMax:sr.pivot.pp,
+                borderColor:'rgba(212,160,23,0.7)',borderWidth:1.5,borderDash:[4,3],
+                label:{display:true,content:`PIVOT · ${fmtM(sr.pivot.pp)}`,position:'center',
+                    color:'rgba(240,192,64,0.9)',font:{size:8,weight:'700',family:"'Space Mono'"},
+                    backgroundColor:'rgba(8,14,26,0.9)',padding:{x:5,y:2},borderRadius:3}};
+        }
     }
-}
 
-function renderChart01(quarterly) {
-    const labels = quarterly.map(q => q.label);
-    const prices = quarterly.map(q => parseFloat(q.avg_price));
-    const vols   = quarterly.map(q => parseInt(q.sales));
-    const peak   = Math.max(...prices.filter(Boolean));
-    const peakQ  = quarterly[prices.indexOf(peak)]?.label;
-
-    // S/R annotations
-    const annotations = {
-        s1: { type:'line', scaleID:'y1', value:390000, borderColor:'rgba(16,185,129,1.0)', borderWidth:1.5, borderDash:[2,2],
-              label:{content:'S1 · $390K Support', enabled:true, position:'start', backgroundColor:'rgba(6,13,26,0.8)', color:'#10B981', font:{size:9}, padding:3} },
-        s2: { type:'line', scaleID:'y1', value:374000, borderColor:'rgba(16,185,129,0.7)', borderWidth:1.5, borderDash:[4,3],
-              label:{content:'S2 · $374K Base', enabled:true, position:'start', backgroundColor:'rgba(6,13,26,0.8)', color:'#10B981', font:{size:9}, padding:3} },
-        r1: { type:'line', scaleID:'y1', value:403000, borderColor:'rgba(239,68,68,0.8)', borderWidth:1.5, borderDash:[4,3],
-              label:{content:'R3 · $403K Peak', enabled:true, position:'end', backgroundColor:'rgba(6,13,26,0.8)', color:'#EF4444', font:{size:9}, padding:3} },
-        pp: { type:'line', scaleID:'y1', value:387000, borderColor:'rgba(212,160,23,0.8)', borderWidth:2, borderDash:[3,3],
-              label:{content:'PP · $387K Pivot', enabled:true, position:'center', backgroundColor:'rgba(6,13,26,0.85)', color:'#D4A017', font:{size:9,weight:'bold'}, padding:3} },
-        accumZone: { type:'box', scaleID:'y1', yMin:351000, yMax:390000, backgroundColor:'rgba(16,185,129,0.05)', borderColor:'transparent' },
-        distZone:  { type:'box', scaleID:'y1', yMin:403000, yMax:450000, backgroundColor:'rgba(239,68,68,0.05)', borderColor:'transparent' },
-    };
-
-    document.getElementById('insight01').textContent =
-        `● Peak: ${FMT.price(peak)} (${peakQ}) — 2026 showing softness below pivot`;
-
-    new Chart(document.getElementById('chart01'), {
-        data: {
-            labels,
-            datasets: [
-                { type:'bar', label:'Sales Volume', data:vols,
-                  backgroundColor:'rgba(42,191,176,0.25)', borderColor:'rgba(42,191,176,0.5)', borderWidth:1, yAxisID:'y2' },
-                { type:'line', label:'Avg Sale Price', data:prices,
-                  borderColor:'#2ABFB0', backgroundColor:'rgba(42,191,176,0.08)',
-                  borderWidth:2.5, pointRadius:5, pointBackgroundColor:'#2ABFB0', tension:0.3, yAxisID:'y1', fill:true }
+    new Chart(ctx, {
+        type:'bar',
+        data:{
+            labels:years,
+            datasets:[
+                {type:'line',label:'Avg Sale Price',data:avgPrices,
+                    borderColor:C.teal,backgroundColor:C.tealA,borderWidth:3,
+                    pointBackgroundColor:avgPrices.map(p=>p<150000?C.emerald:p>500000?C.red:C.teal),
+                    pointRadius:4,pointHoverRadius:7,tension:0.35,fill:true,yAxisID:'yPrice',order:1,z:10},
+                {type:'bar',label:'Transaction Volume',data:volumes,
+                    backgroundColor:'rgba(42,191,176,0.15)',borderColor:'rgba(42,191,176,0.3)',
+                    borderWidth:1,yAxisID:'yVol',order:2},
+                {type:'line',label:'Stress Index %',data:stress,
+                    borderColor:C.amber,borderWidth:1.5,borderDash:[4,3],
+                    pointRadius:0,tension:0.4,fill:false,yAxisID:'yStress',order:0},
             ]
         },
-        options: {
-            responsive:true, maintainAspectRatio:false,
+        options:{
+            responsive:true,maintainAspectRatio:false,
             interaction:{mode:'index',intersect:false},
-            plugins:{ legend:{position:'top'}, annotation:{annotations} },
-            scales: {
-                y1:{position:'left', ticks:{callback:v=>FMT.price(v)}, grid:{color:'#1B2D4F'}, min:300000},
-                y2:{position:'right', grid:{display:false}, ticks:{callback:v=>v.toLocaleString()}},
-                x:{grid:{color:'#1B2D4F'}}
+            plugins:{
+                legend:{labels:{color:'#9AAABB',boxWidth:12,padding:16}},
+                tooltip:{...tooltipDef,callbacks:{label:c=>{
+                    if(c.dataset.label==='Avg Sale Price') return ' '+fmtPrice(c.raw);
+                    if(c.dataset.label==='Transaction Volume') return ' '+fmtNum(c.raw)+' transactions';
+                    return ' Stress: '+fmtPct(c.raw);
+                }}},
+                annotation:{annotations:srAnn}
+            },
+            scales:{
+                x:{grid:{color:'rgba(27,45,79,0.4)'},ticks:{color:'#9AAABB',maxRotation:45}},
+                yPrice:{position:'left',grid:{color:'rgba(27,45,79,0.4)'},
+                    ticks:{color:'#9AAABB',callback:v=>fmtM(v)},min:0},
+                yVol:{position:'right',grid:{display:false},
+                    ticks:{color:'#5C7088',callback:v=>(v/1000).toFixed(0)+'K'}},
+                yStress:{position:'right',grid:{display:false},display:false,max:50},
             }
         }
     });
 }
 
-function renderChart03(outOfState) {
-    const labels = outOfState.map(o => o.State);
-    const buyers = outOfState.map(o => parseInt(o.buyers));
-    const prices = outOfState.map(o => parseFloat(o.avg_price));
-    const colors = ['#EF4444','#E8823A','#C9A84C','#10B981','#2ABFB0','#8B5CF6','#EC4899',
-                    '#F59E0B','#06B6D4','#84CC16','#F97316','#A78BFA','#34D399','#60A5FA','#FB7185'];
+// ── Chart 2: Stress Index (price-based) ─────────────────────
+function buildChart2(data) {
+    const ctx=document.getElementById('chart2');
+    if(!ctx||!data) return;
+    const existingChart = Chart.getChart(ctx);
+    if (existingChart) existingChart.destroy();
+    const years =data.map(d=>String(d.yr));
+    const stress=data.map(d=>parseFloat(d.total_stress)||0);
 
-    document.getElementById('insight03').textContent =
-        `● NY leads out-of-state buyers (${buyers[0]}) — ${outOfState.length} states represented`;
-
-    new Chart(document.getElementById('chart03'), {
-        data: {
-            labels,
-            datasets: [
-                { type:'bar', label:'Buyers', data:buyers,
-                  backgroundColor:colors.map(c=>c+'99'), borderColor:colors, borderWidth:1, yAxisID:'y2' },
-                { type:'line', label:'Avg Price', data:prices,
-                  borderColor:'#C9A84C', backgroundColor:'transparent',
-                  borderWidth:2, pointRadius:5, pointBackgroundColor:'#C9A84C', tension:0.2, yAxisID:'y1' }
-            ]
+    new Chart(ctx,{type:'bar',data:{labels:years,datasets:[
+        {label:'Nominal Transfer %',data:stress,backgroundColor:'rgba(212,160,23,0.55)',borderColor:C.amber,borderWidth:1,borderRadius:2},
+    ]},options:{
+        responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+        plugins:{
+            legend:{labels:{color:'#9AAABB',boxWidth:12,padding:16}},
+            tooltip:{...tooltipDef,callbacks:{label:c=>' '+fmtPct(c.raw)}},
         },
-        options: {
-            responsive:true, maintainAspectRatio:false,
-            interaction:{mode:'index',intersect:false},
-            plugins:{legend:{position:'top'}},
-            scales: {
-                y1:{position:'left', ticks:{callback:v=>FMT.price(v)}, grid:{color:'#1B2D4F'}},
-                y2:{position:'right', grid:{display:false}},
-                x:{grid:{color:'#1B2D4F'}}
-            }
+        scales:{
+            x:{grid:{color:'rgba(27,45,79,0.4)'}},
+            y:{ticks:{callback:v=>v+'%'},grid:{color:'rgba(27,45,79,0.4)'}}
         }
-    });
+    }});
 }
 
-function renderChart04(buyerOrigin) {
-    const labels  = buyerOrigin.map(b => b.label);
-    const fl      = buyerOrigin.map(b => parseInt(b.fl_buyers));
-    const oos     = buyerOrigin.map(b => parseInt(b.out_of_state));
-    const totals  = buyerOrigin.map((b,i) => fl[i] + oos[i]);
-    const oosPct  = buyerOrigin.map((b,i) => totals[i] > 0 ? Math.round(oos[i]/totals[i]*100) : 0);
-    const avgOOS  = Math.round(oosPct.reduce((a,b)=>a+b,0)/oosPct.length);
+// ── Chart 3: Quarterly ───────────────────────────────────────
+function buildChart3(data) {
+    const ctx=document.getElementById('chart3');
+    if(!ctx||!data) return;
+    const existingChart = Chart.getChart(ctx);
+    if (existingChart) existingChart.destroy();
+    const labels   =data.map(d=>`${d.yr} Q${d.qtr}`);
+    const volumes  =data.map(d=>parseInt(d.transactions)||0);
+    const avgPrices=data.map(d=>parseFloat(d.avg_price)||0);
+    const stress   =data.map(d=>parseFloat(d.stress_index)||0);
 
-    document.getElementById('insight04').textContent =
-        `● Average out-of-state share: ${avgOOS}% — investor migration clearly visible in 2024–2025`;
-
-    new Chart(document.getElementById('chart04'), {
-        data: {
-            labels,
-            datasets: [
-                { type:'bar', label:'FL Buyers', data:fl,
-                  backgroundColor:'rgba(42,191,176,0.4)', borderColor:'#2ABFB0', borderWidth:1 },
-                { type:'bar', label:'Out-of-State', data:oos,
-                  backgroundColor:'rgba(239,68,68,0.4)', borderColor:'#EF4444', borderWidth:1 },
-                { type:'line', label:'OOS %', data:oosPct,
-                  borderColor:'#C9A84C', backgroundColor:'transparent',
-                  borderWidth:2, pointRadius:4, pointBackgroundColor:'#C9A84C', tension:0.3, yAxisID:'y2' }
-            ]
+    new Chart(ctx,{type:'bar',data:{labels,datasets:[
+        {type:'bar',label:'Transactions',data:volumes,
+            backgroundColor:'rgba(42,191,176,0.18)',borderColor:'rgba(42,191,176,0.35)',borderWidth:0.5,yAxisID:'yVol',order:3},
+        {type:'line',label:'Avg Sale Price',data:avgPrices,
+            borderColor:C.teal,borderWidth:2,pointRadius:0,tension:0.3,fill:false,yAxisID:'yPrice',order:1},
+        {type:'line',label:'Stress Index %',data:stress,
+            borderColor:C.amber,borderWidth:1.5,borderDash:[4,3],pointRadius:0,tension:0.4,fill:false,yAxisID:'yStress',order:2},
+    ]},options:{
+        responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+        plugins:{
+            legend:{labels:{color:'#9AAABB',boxWidth:12,padding:16}},
+            tooltip:{...tooltipDef,callbacks:{label:c=>{
+                if(c.dataset.label==='Avg Sale Price') return ' '+fmtM(c.raw);
+                if(c.dataset.label==='Stress Index %') return ' Stress: '+fmtPct(c.raw);
+                return ' '+fmtNum(c.raw)+' transactions';
+            }}}
         },
-        options: {
-            responsive:true, maintainAspectRatio:false,
-            interaction:{mode:'index',intersect:false},
-            plugins:{legend:{position:'top'}},
-            scales: {
-                y:{stacked:false, grid:{color:'#1B2D4F'}},
-                y2:{position:'right', grid:{display:false}, ticks:{callback:v=>v+'%'}, max:50},
-                x:{grid:{color:'#1B2D4F'}}
-            }
+        scales:{
+            x:{grid:{color:'rgba(27,45,79,0.3)'},ticks:{color:'#5C7088',maxTicksLimit:28,
+                callback:(_,i)=>labels[i]?.includes('Q1')?labels[i].split(' ')[0]:''}},
+            yVol:{position:'right',grid:{display:false},ticks:{color:'#5C7088',callback:v=>v>=1000?(v/1000).toFixed(0)+'K':fmtNum(v)}},
+            yPrice:{position:'left',grid:{color:'rgba(27,45,79,0.4)'},ticks:{color:'#9AAABB',callback:v=>fmtM(v)}},
+            yStress:{position:'right',grid:{display:false},display:false,max:50},
         }
-    });
+    }});
 }
 
-function renderChart05(bedrooms) {
-    const labels = bedrooms.map(b => b.Bedrooms + ' BR');
-    const sales  = bedrooms.map(b => parseInt(b.sales));
-    const prices = bedrooms.map(b => parseFloat(b.avg_price));
-    const colors = ['#8B5CF6','#2ABFB0','#C9A84C','#E8823A','#EF4444','#EC4899'];
+// ── Chart 4: Price Tier Shift ────────────────────────────────
+function buildChart4(data) {
+    const ctx=document.getElementById('chart4');
+    if(!ctx||!data) return;
+    const existingChart = Chart.getChart(ctx);
+    if (existingChart) existingChart.destroy();
+    const years=data.map(d=>String(d.yr));
+    const pct=field=>data.map(d=>{const t=parseInt(d.total)||1;return Math.round(parseInt(d[field]||0)*100/t*10)/10;});
 
-    document.getElementById('insight05').textContent =
-        `● 3BR dominates (${FMT.num(bedrooms.find(b=>b.Bedrooms==='3')?.sales)} sales) — 5BR avg ${FMT.price(bedrooms.find(b=>b.Bedrooms==='5')?.avg_price)}`;
-
-    new Chart(document.getElementById('chart05'), {
-        data: {
-            labels,
-            datasets: [
-                { type:'bar', label:'Sales Volume', data:sales,
-                  backgroundColor:colors.map(c=>c+'66'), borderColor:colors, borderWidth:1, yAxisID:'y2' },
-                { type:'line', label:'Avg Price', data:prices,
-                  borderColor:'#C9A84C', backgroundColor:'transparent',
-                  borderWidth:2.5, pointRadius:8, pointBackgroundColor:colors, tension:0.2, yAxisID:'y1' }
-            ]
+    new Chart(ctx,{type:'bar',data:{labels:years,datasets:[
+        {label:'Under $200K',  data:pct('under_200k'),backgroundColor:'rgba(42,191,176,0.75)',borderWidth:0,stack:'t'},
+        {label:'$200K–$400K', data:pct('t200_400k'), backgroundColor:'rgba(16,185,129,0.75)',borderWidth:0,stack:'t'},
+        {label:'$400K–$600K', data:pct('t400_600k'), backgroundColor:'rgba(201,168,76,0.75)', borderWidth:0,stack:'t'},
+        {label:'$600K–$1M',   data:pct('t600k_1m'),  backgroundColor:'rgba(232,130,58,0.75)', borderWidth:0,stack:'t'},
+        {label:'$1M–$3M',     data:pct('t1m_3m'),    backgroundColor:'rgba(212,160,23,0.75)', borderWidth:0,stack:'t'},
+        {label:'Over $3M',    data:pct('over_3m'),   backgroundColor:'rgba(139,92,246,0.85)', borderWidth:0,stack:'t'},
+    ]},options:{
+        responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+        plugins:{
+            legend:{position:'bottom',labels:{color:'#9AAABB',boxWidth:12,padding:12,font:{size:10}}},
+            tooltip:{...tooltipDef,callbacks:{label:c=>' '+c.dataset.label+': '+fmtPct(c.raw)}}
         },
-        options: {
-            responsive:true, maintainAspectRatio:false,
-            interaction:{mode:'index',intersect:false},
-            plugins:{legend:{position:'top'}},
-            scales: {
-                y1:{position:'left', ticks:{callback:v=>FMT.price(v)}, grid:{color:'#1B2D4F'}},
-                y2:{position:'right', grid:{display:false}},
-                x:{grid:{color:'#1B2D4F'}}
-            }
+        scales:{
+            x:{stacked:true,grid:{color:'rgba(27,45,79,0.4)'}},
+            y:{stacked:true,max:100,ticks:{callback:v=>v+'%',color:'#9AAABB'},grid:{color:'rgba(27,45,79,0.4)'}}
         }
-    });
+    }});
 }
 
-function renderChart06(cities) {
-    const labels = cities.map(c => c.city_name.split(' ').map(w=>w[0]+w.slice(1).toLowerCase()).join(' '));
-    const sales  = cities.map(c => parseInt(c.sales));
-    const prices = cities.map(c => parseFloat(c.avg_price));
+// ── Chart 5: Jurisdiction ────────────────────────────────────
+function buildChart5(data) {
+    const ctx=document.getElementById('chart5');
+    if(!ctx||!data) return;
+    const existingChart = Chart.getChart(ctx);
+    if (existingChart) existingChart.destroy();
+    const labels=data.map(d=>d.jurisdiction);
+    const txns  =data.map(d=>parseInt(d.transactions)||0);
+    const prices=data.map(d=>parseFloat(d.avg_price)||0);
 
-    document.getElementById('insight06').textContent =
-        `● Port St. Lucie dominates volume — ${cities.length} municipalities tracked`;
-
-    new Chart(document.getElementById('chart06'), {
-        data: {
-            labels,
-            datasets: [
-                { type:'bar', label:'Total Sales', data:sales,
-                  backgroundColor:'rgba(42,191,176,0.3)', borderColor:'#2ABFB0', borderWidth:1, yAxisID:'y2' },
-                { type:'line', label:'Avg Price', data:prices,
-                  borderColor:'#C9A84C', backgroundColor:'transparent',
-                  borderWidth:2, pointRadius:5, pointBackgroundColor:'#C9A84C', tension:0.2, yAxisID:'y1' }
-            ]
+    new Chart(ctx,{type:'bar',data:{labels,datasets:[
+        {type:'bar',label:'Transactions',data:txns,
+            backgroundColor:labels.map((_,i)=>`rgba(42,191,176,${0.3+i*0.12})`),
+            borderColor:C.teal,borderWidth:1,borderRadius:4,yAxisID:'yTxn'},
+        {type:'line',label:'Avg Sale Price',data:prices,
+            borderColor:C.amber,backgroundColor:C.amberA,borderWidth:2.5,
+            pointBackgroundColor:C.amber,pointRadius:6,pointHoverRadius:9,
+            tension:0.3,fill:false,yAxisID:'yPrice'},
+    ]},options:{
+        responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+        plugins:{
+            legend:{labels:{color:'#9AAABB',boxWidth:12,padding:16}},
+            tooltip:{...tooltipDef,callbacks:{label:c=>c.dataset.label==='Avg Sale Price'?' '+fmtM(c.raw):' '+fmtNum(c.raw)+' transactions'}}
         },
-        options: {
-            responsive:true, maintainAspectRatio:false,
-            interaction:{mode:'index',intersect:false},
-            plugins:{legend:{position:'top'}},
-            scales: {
-                y1:{position:'left', ticks:{callback:v=>FMT.price(v)}, grid:{color:'#1B2D4F'}},
-                y2:{position:'right', grid:{display:false}},
-                x:{grid:{color:'#1B2D4F'}}
-            }
+        scales:{
+            x:{grid:{color:'rgba(27,45,79,0.4)'},ticks:{color:'#9AAABB',maxRotation:30}},
+            yTxn:{position:'left',grid:{color:'rgba(27,45,79,0.4)'},ticks:{color:'#9AAABB',callback:v=>v.toLocaleString()}},
+            yPrice:{position:'right',grid:{display:false},ticks:{color:'#5C7088',callback:v=>fmtM(v)}},
         }
-    });
+    }});
 }
 
-function renderChart07(yearBuilt) {
-    const labels = yearBuilt.map(y => y.era);
-    const sales  = yearBuilt.map(y => parseInt(y.sales));
-    const prices = yearBuilt.map(y => parseFloat(y.avg_price));
-    const newEra = yearBuilt.find(y=>y.era==='2020+');
-    const oldEra = yearBuilt.find(y=>y.era==='Pre-1980');
-    const premium = newEra && oldEra ? Math.round((newEra.avg_price - oldEra.avg_price)/oldEra.avg_price*100) : 0;
+// ── Chart 7: Building Vintage ────────────────────────────────
+function buildChart7(data) {
+    const ctx=document.getElementById('chart7');
+    if(!ctx||!data) return;
+    const existingChart = Chart.getChart(ctx);
+    if (existingChart) existingChart.destroy();
+    const labels=data.map(d=>d.era);
+    const counts=data.map(d=>parseInt(d.parcels)||0);
+    const sqft  =data.map(d=>parseInt(d.avg_sqft)||0);
 
-    document.getElementById('insight07').textContent =
-        `● New construction (2020+) commands +${premium}% premium over pre-1980 homes`;
-
-    new Chart(document.getElementById('chart07'), {
-        data: {
-            labels,
-            datasets: [
-                { type:'bar', label:'Sales', data:sales,
-                  backgroundColor:'rgba(139,92,246,0.3)', borderColor:'#8B5CF6', borderWidth:1, yAxisID:'y2' },
-                { type:'line', label:'Avg Price', data:prices,
-                  borderColor:'#2ABFB0', backgroundColor:'rgba(42,191,176,0.1)',
-                  borderWidth:2.5, pointRadius:7, pointBackgroundColor:'#2ABFB0', tension:0.3, yAxisID:'y1', fill:true }
-            ]
+    new Chart(ctx,{type:'bar',data:{labels,datasets:[
+        {type:'bar',label:'Parcels',data:counts,
+            backgroundColor:labels.map((_,i)=>`rgba(42,191,176,${0.35+i*0.08})`),
+            borderColor:C.teal,borderWidth:1,borderRadius:4,yAxisID:'yCount'},
+        {type:'line',label:'Avg Sq Ft',data:sqft,
+            borderColor:C.amber,borderWidth:2.5,pointBackgroundColor:C.amber,
+            pointRadius:5,pointHoverRadius:8,tension:0.3,fill:false,yAxisID:'ySqft'},
+    ]},options:{
+        responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+        plugins:{
+            legend:{labels:{color:'#9AAABB',boxWidth:12,padding:16}},
+            tooltip:{...tooltipDef,callbacks:{label:c=>c.dataset.label==='Avg Sq Ft'?' '+fmtNum(c.raw)+' sq ft avg':' '+fmtNum(c.raw)+' parcels'}}
         },
-        options: {
-            responsive:true, maintainAspectRatio:false,
-            interaction:{mode:'index',intersect:false},
-            plugins:{legend:{position:'top'}},
-            scales: {
-                y1:{position:'left', ticks:{callback:v=>FMT.price(v)}, grid:{color:'#1B2D4F'}},
-                y2:{position:'right', grid:{display:false}},
-                x:{grid:{color:'#1B2D4F'}}
-            }
+        scales:{
+            x:{grid:{display:false},ticks:{color:'#9AAABB'}},
+            yCount:{position:'left',grid:{color:'rgba(27,45,79,0.4)'},ticks:{color:'#9AAABB',callback:v=>v.toLocaleString()}},
+            ySqft:{position:'right',grid:{display:false},ticks:{color:'#5C7088',callback:v=>v.toLocaleString()+' sf'}},
         }
-    });
+    }});
 }
 
-function renderChart08(sqft) {
-    const labels = sqft.map(s => s.size_band + ' sqft');
-    const sales  = sqft.map(s => parseInt(s.sales));
-    const ppsf   = sqft.map(s => parseFloat(s.avg_ppsf));
-    const prices = sqft.map(s => parseFloat(s.avg_price));
-    const bestPPSF = Math.max(...ppsf.filter(Boolean));
-    const bestBand = sqft[ppsf.indexOf(bestPPSF)]?.size_band;
+// ── Chart Liquidity ──────────────────────────────────────────
+function buildChartLiq(data) {
+    const ctx=document.getElementById('chartLiq');
+    if(!ctx||!data) return;
+    const existingChart = Chart.getChart(ctx);
+    if (existingChart) existingChart.destroy();
+    const years  =data.map(d=>String(d.yr));
+    const holdYrs=data.map(d=>parseFloat(d.avg_hold_years)||0);
+    const pairs  =data.map(d=>parseInt(d.resale_pairs)||0);
 
-    document.getElementById('insight08').textContent =
-        `● Best value density: ${bestBand} sqft at $${bestPPSF}/sqft — small homes carry the highest PPSF`;
-
-    new Chart(document.getElementById('chart08'), {
-        data: {
-            labels,
-            datasets: [
-                { type:'bar', label:'Sales Volume', data:sales,
-                  backgroundColor:'rgba(201,168,76,0.25)', borderColor:'#C9A84C', borderWidth:1, yAxisID:'y3' },
-                { type:'line', label:'Avg Price', data:prices,
-                  borderColor:'#2ABFB0', backgroundColor:'transparent',
-                  borderWidth:2, pointRadius:5, pointBackgroundColor:'#2ABFB0', tension:0.2, yAxisID:'y1' },
-                { type:'line', label:'Price Per SqFt', data:ppsf,
-                  borderColor:'#EF4444', backgroundColor:'transparent',
-                  borderWidth:2, pointRadius:5, pointBackgroundColor:'#EF4444', tension:0.2, yAxisID:'y2' }
-            ]
+    new Chart(ctx,{type:'line',data:{labels:years,datasets:[
+        {label:'Avg Hold Period (years)',data:holdYrs,
+            borderColor:C.amber,backgroundColor:C.amberA,borderWidth:3,
+            pointBackgroundColor:holdYrs.map(v=>v>6?C.red:v<2?C.emerald:C.amber),
+            pointRadius:5,pointHoverRadius:8,tension:0.4,fill:true,yAxisID:'yHold'},
+        {type:'bar',label:'Resale Pairs',data:pairs,
+            backgroundColor:'rgba(139,92,246,0.15)',borderColor:'rgba(139,92,246,0.3)',
+            borderWidth:1,yAxisID:'yPairs'},
+    ]},options:{
+        responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+        plugins:{
+            legend:{labels:{color:'#9AAABB',boxWidth:12,padding:16}},
+            tooltip:{...tooltipDef,callbacks:{label:c=>c.dataset.label.includes('Hold')?' '+parseFloat(c.raw).toFixed(2)+' years avg hold':' '+fmtNum(c.raw)+' resale pairs'}}
         },
-        options: {
-            responsive:true, maintainAspectRatio:false,
-            interaction:{mode:'index',intersect:false},
-            plugins:{legend:{position:'top'}},
-            scales: {
-                y1:{position:'left', ticks:{callback:v=>FMT.price(v)}, grid:{color:'#1B2D4F'}},
-                y2:{position:'right', grid:{display:false}, ticks:{callback:v=>'$'+v+'/sf'}},
-                y3:{display:false},
-                x:{grid:{color:'#1B2D4F'}}
-            }
+        scales:{
+            x:{grid:{color:'rgba(27,45,79,0.4)'}},
+            yHold:{position:'left',grid:{color:'rgba(27,45,79,0.4)'},
+                ticks:{callback:v=>v.toFixed(1)+'yr',color:'#9AAABB'},
+                title:{display:true,text:'Avg Hold Period (years)',color:'#5C7088',font:{size:10}}},
+            yPairs:{position:'right',grid:{display:false},ticks:{color:'#5C7088',callback:v=>v.toLocaleString()}},
         }
+    }});
+}
+
+// ── Grantor Table ────────────────────────────────────────────
+function buildGrantorTable(data) {
+    const wrap=document.getElementById('grantorTable');
+    if(!wrap||!data||!data.length){if(wrap)wrap.innerHTML='<p style="padding:24px;color:var(--text3)">No data available.</p>';return;}
+    let html=`<table><thead><tr>
+        <th>#</th><th>Grantor (Seller)</th><th>Transactions</th>
+        <th>Avg Price</th><th>Total Volume</th><th>Years Active</th>
+    </tr></thead><tbody>`;
+    data.forEach((r,i)=>{
+        const vol=(parseFloat(r.total_volume)/1e6).toFixed(1);
+        html+=`<tr>
+            <td style="color:var(--text3)">${i+1}</td>
+            <td style="color:var(--teal-light);font-weight:500">${r.Grantor}</td>
+            <td>${parseInt(r.transactions).toLocaleString()}</td>
+            <td style="color:var(--green,#10B981);font-weight:600">${fmtM(r.avg_price)}</td>
+            <td>$${vol}M</td>
+            <td style="color:var(--text3)">${r.first_yr}–${r.last_yr}</td>
+        </tr>`;
     });
+    wrap.innerHTML=html+'</table>';
 }
 
-function renderMotivatedTable(motivated) {
-    const tbody = document.getElementById('motivatedBody');
-    if (!motivated || !motivated.length) {
-        tbody.innerHTML = '<tr><td colspan="9" class="loading-row">No data</td></tr>';
-        return;
-    }
-    tbody.innerHTML = motivated.map(m => `
-        <tr>
-            <td style="color:var(--teal-light);font-size:10px">${m.Situs || '—'}</td>
-            <td title="${m.Grantor}">${(m.Grantor||'').substring(0,22)}${(m.Grantor||'').length>22?'…':''}</td>
-            <td title="${m.Grantee}">${(m.Grantee||'').substring(0,22)}${(m.Grantee||'').length>22?'…':''}</td>
-            <td style="color:var(--gold-light);font-weight:600">${m['Sale Price']||'—'}</td>
-            <td>${m['Sale Date']||'—'}</td>
-            <td>${m.Bedrooms||'—'}bd/${m.Bathrooms||'—'}ba</td>
-            <td>${m.sqft ? parseInt(m.sqft).toLocaleString() : '—'}</td>
-            <td>${m['Year Built']||'—'}</td>
-            <td><span class="state-badge">${m.mailing_state||'—'}</span></td>
-        </tr>
-    `).join('');
+function updateTimestamp(){
+    const el=document.getElementById('timestamp');
+    if(el) el.textContent=new Date().toLocaleTimeString('en-US',{hour12:false,hour:'2-digit',minute:'2-digit',second:'2-digit'});
 }
 
-loadData();
+document.addEventListener('DOMContentLoaded',()=>{loadData();updateTimestamp();setInterval(updateTimestamp,1000);});

@@ -11,6 +11,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   // ── Element refs ────────────────────────────────────────────
   const nameInput     = $('nameInput');
   const addressInput  = $('addressInput');
+  const zipInput       = $('zipInput');
   const acDropdown    = $('acDropdown');
   const filterBtn     = $('filterBtn');
   const clearBtn      = $('clearBtn');
@@ -86,12 +87,15 @@ document.addEventListener('DOMContentLoaded',()=>{
   });
 
   nameInput.addEventListener('blur',()=>{setTimeout(closeDropdown,150);});
+  addressInput.addEventListener('keydown',(e)=>{if(e.key==='Enter'){e.preventDefault();applyFilter();}});
+  zipInput.addEventListener('keydown',(e)=>{if(e.key==='Enter'){e.preventDefault();applyFilter();}});
 
   // ── Filters ─────────────────────────────────────────────────
   function applyFilter(){
     closeDropdown();
     State.name=nameInput.value.trim();
     State.address=addressInput.value.trim();
+    State.zip=zipInput.value.trim();
     State.page=1;
     activeBadgeBar.classList.toggle('visible',!!State.name);
     if(State.name)badgeName.textContent=State.name;
@@ -99,7 +103,7 @@ document.addEventListener('DOMContentLoaded',()=>{
   }
 
   function clearFilter(){
-    nameInput.value='';State.name='';addressInput.value='';State.address='';State.page=1;
+    nameInput.value='';State.name='';addressInput.value='';State.address='';zipInput.value='';State.zip='';State.page=1;
     activeBadgeBar.classList.remove('visible');
     loadData();loadStats();
   }
@@ -155,7 +159,7 @@ document.addEventListener('DOMContentLoaded',()=>{
     if(State.loading)return;
     State.loading=true;showLoading();
     const params=new URLSearchParams({
-      name:State.name,luc_desc:State.lucDesc,
+      name:State.name,address:State.address,zip:State.zip,luc_desc:State.lucDesc,
       page:State.page,per_page:State.perPage,
       sort:State.sort,dir:State.dir
     });
@@ -173,7 +177,7 @@ document.addEventListener('DOMContentLoaded',()=>{
 
   async function loadStats(){
     try{
-      const params=new URLSearchParams({name:State.name,luc_desc:State.lucDesc});
+      const params=new URLSearchParams({name:State.name,address:State.address,zip:State.zip,luc_desc:State.lucDesc});
       const res=await fetch('api/stats.php?'+params);
       const data=await res.json();
       if(!data.success)return;
@@ -198,7 +202,7 @@ document.addEventListener('DOMContentLoaded',()=>{
       const isActive=State.lucDesc===r['LUC Description']?' active-filter':'';
       const sqft=r['Finished Area (sq ft)']?parseInt(r['Finished Area (sq ft)']).toLocaleString():'—';
       return '<tr>'+
-        '<td class="col-owner">'+escHtml(r['Owner']||'—')+'</td>'+
+        '<td class="col-owner clickable-cell" data-id="'+r['id']+'" data-action="owner" title="Click for owner details">'+escHtml(r['Owner']||'—')+'</td>'+
         '<td>'+escHtml(r['Situs']||'—')+'</td>'+
         '<td>'+escHtml(r['City']||'—')+'</td>'+
         '<td><span class="luc-type-badge'+isActive+'" title="Double-click to filter">'+escHtml(r['LUC Description']||'—')+'</span></td>'+
@@ -209,12 +213,86 @@ document.addEventListener('DOMContentLoaded',()=>{
         '<span class="bb-pill">'+escHtml(r['Bathrooms']||'—')+' <span>ba</span></span></div></td>'+
         '<td>'+escHtml(r['Year Built']||'—')+'</td>'+
         '<td>'+escHtml(r['District Group Description']||'—')+'</td>'+
-        '<td class="col-parcel">'+escHtml(r['Parcel ID']||'—')+'</td>'+
+        '<td class="col-parcel clickable-cell" data-id="'+r['id']+'" data-action="parcel" title="Click for parcel details">'+escHtml(r['Parcel ID']||'—')+'</td>'+
         '</tr>';
     }).join('');
     tableBody.querySelectorAll('.luc-type-badge').forEach(badge=>{
       badge.addEventListener('dblclick',()=>{applyLucFilter(badge.textContent.trim());});
     });
+    tableBody.querySelectorAll('.clickable-cell').forEach(cell=>{
+      cell.addEventListener('click',()=>{
+        const id=cell.dataset.id, action=cell.dataset.action;
+        if(action==='owner')openOwnerModal(id);
+        else if(action==='parcel')openParcelModal(id);
+      });
+    });
+  }
+
+  // ── Detail Modals ────────────────────────────────────────────
+  let modalOverlay=null, modalBox=null;
+  function ensureModal(){
+    if(modalOverlay)return;
+    modalOverlay=document.createElement('div');
+    modalOverlay.className='detail-modal-overlay';
+    modalBox=document.createElement('div');
+    modalBox.className='detail-modal-box';
+    modalOverlay.appendChild(modalBox);
+    document.body.appendChild(modalOverlay);
+    modalOverlay.addEventListener('click',(e)=>{if(e.target===modalOverlay)closeModal();});
+    document.addEventListener('keydown',(e)=>{if(e.key==='Escape')closeModal();});
+  }
+  function closeModal(){if(modalOverlay)modalOverlay.classList.remove('open');}
+  async function fetchDetail(id){
+    const res=await fetch('api/detail.php?id='+encodeURIComponent(id));
+    const data=await res.json();
+    if(!data.success)throw new Error(data.error||'Failed to load details');
+    return data.record;
+  }
+  async function openOwnerModal(id){
+    ensureModal();
+    modalBox.innerHTML='<div class="modal-loading">Loading owner details…</div>';
+    modalOverlay.classList.add('open');
+    try{
+      const r=await fetchDetail(id);
+      modalBox.innerHTML=
+        '<div class="modal-header"><span>Owner Details</span><button class="modal-close">✕</button></div>'+
+        '<div class="modal-body">'+
+        '<div class="modal-row"><span class="modal-label">Owner</span><span class="modal-value">'+escHtml(r['Owner']||'—')+'</span></div>'+
+        '<div class="modal-row"><span class="modal-label">Grantor</span><span class="modal-value">'+escHtml(r['Grantor']||'—')+'</span></div>'+
+        '<div class="modal-row"><span class="modal-label">Grantee</span><span class="modal-value">'+escHtml(r['Grantee']||'—')+'</span></div>'+
+        '<div class="modal-divider"></div>'+
+        '<div class="modal-row"><span class="modal-label">Mailing Address</span><span class="modal-value">'+escHtml(r['Mailing Address']||'—')+'</span></div>'+
+        (r['Mailing Address2']?'<div class="modal-row"><span class="modal-label">Address Line 2</span><span class="modal-value">'+escHtml(r['Mailing Address2'])+'</span></div>':'')+
+        '<div class="modal-row"><span class="modal-label">City / State / Zip</span><span class="modal-value">'+escHtml(r['City']||'—')+', '+escHtml(r['State']||'—')+' '+escHtml(r['Zip Code']||'')+'</span></div>'+
+        (r['Country']&&r['Country'].trim().toUpperCase()!=='USA'&&r['Country'].trim()!==''?'<div class="modal-row"><span class="modal-label">Country</span><span class="modal-value">'+escHtml(r['Country'])+'</span></div>':'')+
+        '</div>';
+      modalBox.querySelector('.modal-close').addEventListener('click',closeModal);
+    }catch(e){modalBox.innerHTML='<div class="modal-header"><span>Owner Details</span><button class="modal-close">✕</button></div><div class="modal-body"><div class="modal-error">Failed to load details.</div></div>';modalBox.querySelector('.modal-close').addEventListener('click',closeModal);}
+  }
+  async function openParcelModal(id){
+    ensureModal();
+    modalBox.innerHTML='<div class="modal-loading">Loading parcel details…</div>';
+    modalOverlay.classList.add('open');
+    try{
+      const r=await fetchDetail(id);
+      const sqft=r['Finished Area (sq ft)']?parseInt(r['Finished Area (sq ft)']).toLocaleString():'—';
+      modalBox.innerHTML=
+        '<div class="modal-header"><span>Parcel Details</span><button class="modal-close">✕</button></div>'+
+        '<div class="modal-body">'+
+        '<div class="modal-row"><span class="modal-label">Parcel ID</span><span class="modal-value">'+escHtml(r['Parcel ID']||'—')+'</span></div>'+
+        '<div class="modal-row"><span class="modal-label">Property ID</span><span class="modal-value">'+escHtml(r['Property ID']||'—')+'</span></div>'+
+        '<div class="modal-row"><span class="modal-label">Situs Address</span><span class="modal-value">'+escHtml(r['Situs']||'—')+'</span></div>'+
+        '<div class="modal-divider"></div>'+
+        '<div class="modal-row"><span class="modal-label">Property Type</span><span class="modal-value">'+escHtml(r['LUC Description']||'—')+' ('+escHtml(r['LUC']||'—')+')</span></div>'+
+        '<div class="modal-row"><span class="modal-label">Finished Area</span><span class="modal-value">'+sqft+' sq ft</span></div>'+
+        '<div class="modal-row"><span class="modal-label">Bedrooms / Bathrooms</span><span class="modal-value">'+escHtml(r['Bedrooms']||'—')+' bd / '+escHtml(r['Bathrooms']||'—')+' ba</span></div>'+
+        '<div class="modal-row"><span class="modal-label">Year Built</span><span class="modal-value">'+escHtml(r['Year Built']||'—')+'</span></div>'+
+        '<div class="modal-divider"></div>'+
+        '<div class="modal-row"><span class="modal-label">District</span><span class="modal-value">'+escHtml(r['District Group Description']||'—')+'</span></div>'+
+        '<div class="modal-row"><span class="modal-label">OR Book / Page</span><span class="modal-value">'+escHtml(r['OR Book']||'—')+' / '+escHtml(r['OR Page']||'—')+'</span></div>'+
+        '</div>';
+      modalBox.querySelector('.modal-close').addEventListener('click',closeModal);
+    }catch(e){modalBox.innerHTML='<div class="modal-header"><span>Parcel Details</span><button class="modal-close">✕</button></div><div class="modal-body"><div class="modal-error">Failed to load details.</div></div>';modalBox.querySelector('.modal-close').addEventListener('click',closeModal);}
   }
 
   function showLoading(){

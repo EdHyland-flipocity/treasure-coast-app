@@ -4,3 +4,10 @@ dist/
 *.log
 www/*/includes/db.php
 /tmp/stlucie_report_cache.json
+.env
+*.bak*
+__pycache__/
+telegram_bot/venv/
+data_imports/**/*.csv
+*.sql
+*.db

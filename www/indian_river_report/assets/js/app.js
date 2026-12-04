@@ -1,4 +1,6 @@
 'use strict';
+if (typeof Chart !== 'undefined') { Chart.defaults.responsive = true; Chart.defaults.maintainAspectRatio = false; }
+
 
 function fmtK(n){const v=parseFloat(n)||0;if(!v)return'—';if(v>=1e9)return'$'+(v/1e9).toFixed(1)+'B';if(v>=1e6)return'$'+(v/1e6).toFixed(1)+'M';return'$'+(v/1000).toFixed(0)+'K';}
 function fmtNum(n){return Math.round(parseFloat(n)||0).toLocaleString();}
@@ -27,12 +29,18 @@ document.addEventListener('DOMContentLoaded', async () => {
             document.getElementById('reportMode').style.display = State.mode==='report'?'':'none';
             document.getElementById('flipMode').style.display   = State.mode==='flips'?'':'none';
             document.getElementById('ownerMode').style.display  = State.mode==='owners'?'':'none';
+            document.getElementById('salesMode').style.display  = State.mode==='sales'?'':'none';
             if(State.mode==='flips' && !State.flipData) loadFlips();
+            if(State.mode==='sales' && !State.salesData) loadSalesRegistry();
         });
     });
 
     document.getElementById('flipSearchBtn').addEventListener('click', ()=>{State.flipPage=1;loadFlips();});
     document.getElementById('ownerSearchBtn').addEventListener('click', ()=>{State.ownerPage=1;loadOwners();});
+    document.getElementById('salesSearchBtn').addEventListener('click', ()=>{State.salesPage=1;loadSalesRegistry();});
+    ['salesParcelId','salesName'].forEach(id=>{
+        document.getElementById(id).addEventListener('keydown', e=>{ if(e.key==='Enter'){State.salesPage=1;loadSalesRegistry();}});
+    });
 
     // Enter key on inputs
     ['flipYearFrom','flipYearTo','flipMinGain','flipGrantor'].forEach(id=>{
@@ -230,8 +238,10 @@ async function loadFlips() {
         // Summary strip
         const flips = data.flips||[];
         if(flips.length){
-            const avgGain = flips.reduce((s,f)=>s+parseFloat(f.gain_pct||0),0)/flips.length;
-            const avgDays = flips.reduce((s,f)=>s+parseInt(f.hold_days||0),0)/flips.length;
+            const cleanFlips = flips.filter(f=>parseInt(f.is_bulk_sale)!==1);
+            const statBase = cleanFlips.length ? cleanFlips : flips;
+            const avgGain = statBase.reduce((s,f)=>s+parseFloat(f.gain_pct||0),0)/statBase.length;
+            const avgDays = statBase.reduce((s,f)=>s+parseInt(f.hold_days||0),0)/statBase.length;
             const totalGain = flips.reduce((s,f)=>s+parseFloat(f.gain_dollars||0),0);
             document.getElementById('flipSummaryStrip').innerHTML = `
                 <div class="flip-stat"><div class="flip-stat-label">Results</div><div class="flip-stat-val">${fmtNum(data.total)}</div></div>
@@ -253,19 +263,26 @@ async function loadFlips() {
                 const g = parseFloat(f.gain_pct)||0;
                 const cls = g>=100?'gain-high':'gain-pos';
                 return `<tr>
-                    <td style="font-family:'Space Mono',monospace;font-size:11px">${escHtml(f.ParcelID)}</td>
+                    <td class="clickable-cell" style="font-family:'Space Mono',monospace;font-size:11px" data-parcel="${f.ParcelID}" data-action="parcel" title="Click for parcel details">${escHtml(f.ParcelID)}</td>
                     <td style="color:var(--text-muted)">${String(f.buy_date||'').substring(0,10)}</td>
                     <td style="color:var(--text-muted)">${String(f.sell_date||'').substring(0,10)}</td>
                     <td>${fmtK(f.buy_price)}</td>
                     <td style="color:var(--green)">${fmtK(f.sell_price)}</td>
-                    <td class="${cls}">+${g.toFixed(1)}%</td>
+                    <td class="${cls}">+${g.toFixed(1)}%${parseInt(f.is_bulk_sale)===1 ? ' <span class="bulk-badge" title="Part of a bulk/assemblage sale — this parcel share a sell price with multiple other parcels sold together, so the gain % may not reflect a genuine single-property flip">⚠ BULK</span>' : ''}</td>
                     <td style="color:var(--amber)">${fmtK(f.gain_dollars)}</td>
                     <td style="font-family:'Space Mono',monospace">${f.hold_days}</td>
-                    <td style="font-size:11px;max-width:150px;overflow:hidden;text-overflow:ellipsis">${escHtml(f.buyer||'—')}</td>
+                    <td class="clickable-cell" style="font-size:11px;max-width:150px;overflow:hidden;text-overflow:ellipsis" data-buyer="${escAttr(f.buyer||'')}" data-parcel="${f.ParcelID}" data-action="buyer" title="Click for owner details">${escHtml(f.buyer||'—')}</td>
                 </tr>`;
             }).join('')}</tbody>
         </table>`;
         document.getElementById('flipResults').innerHTML = html;
+        document.querySelectorAll('#flipResults .clickable-cell').forEach(cell => {
+            cell.addEventListener('click', () => {
+                const action = cell.dataset.action;
+                if (action === 'parcel') openIRParcelDetail(cell.dataset.parcel);
+                else if (action === 'buyer') openIROwnerDetail(cell.dataset.buyer, cell.dataset.parcel);
+            });
+        });
 
         renderFlipPagination(data.total, data.page, data.pages);
 
@@ -328,8 +345,8 @@ async function loadOwners() {
             <tbody>${data.owners.map(o=>{
                 const isOOS = o.State && o.State !== 'FL';
                 return `<tr>
-                    <td style="font-weight:500">${escHtml(o.OwnerName)}</td>
-                    <td style="font-family:'Space Mono',monospace;font-size:11px">${escHtml(o.ParcelID)}</td>
+                    <td class="clickable-cell" style="font-weight:500" data-buyer="${escAttr(o.OwnerName||'')}" data-parcel="${o.ParcelID}" data-action="buyer" title="Click for owner details">${escHtml(o.OwnerName)}</td>
+                    <td class="clickable-cell" style="font-family:'Space Mono',monospace;font-size:11px" data-parcel="${o.ParcelID}" data-action="parcel" title="Click for parcel details">${escHtml(o.ParcelID)}</td>
                     <td style="font-size:12px;color:var(--text-muted)">${escHtml(o.Address1||'')} ${escHtml(o.Address2||'')}</td>
                     <td>${escHtml(o.City||'—')}</td>
                     <td>${isOOS?`<span class="oos-badge">${escHtml(o.State)}</span>`:escHtml(o.State||'FL')}</td>
@@ -339,6 +356,13 @@ async function loadOwners() {
             }).join('')}</tbody>
         </table>`;
         document.getElementById('ownerResults').innerHTML = html;
+        document.querySelectorAll('#ownerResults .clickable-cell').forEach(cell => {
+            cell.addEventListener('click', () => {
+                const action = cell.dataset.action;
+                if (action === 'parcel') openIRParcelDetail(cell.dataset.parcel);
+                else if (action === 'buyer') openIROwnerDetail(cell.dataset.buyer, cell.dataset.parcel);
+            });
+        });
 
         renderOwnerPagination(data.total, data.page, data.pages);
 
@@ -365,4 +389,190 @@ function renderOwnerPagination(total, page, pages) {
     addBtn('‹',page-1,false,page===1);
     for(let p=Math.max(1,page-2);p<=Math.min(pages,page+2);p++) addBtn(p,p,p===page,false);
     addBtn('›',page+1,false,page===pages||pages===0);
+}
+
+
+// ── Print handler — resize charts before printing ──
+window.addEventListener("beforeprint", function() {
+    Object.values(Chart.instances || {}).forEach(function(chart) {
+        if (chart && chart.resize) chart.resize();
+    });
+});
+window.addEventListener("afterprint", function() {
+    Object.values(Chart.instances || {}).forEach(function(chart) {
+        if (chart && chart.resize) chart.resize();
+    });
+});
+
+function escAttr(s) { return String(s||'').replace(/&/g,'&amp;').replace(/"/g,'&quot;'); }
+
+// ── Detail Modals (Indian River Flip Tracker) ──────────────
+let irModalOverlay=null, irModalBox=null;
+function ensureIRModal(){
+    if(irModalOverlay)return;
+    irModalOverlay=document.createElement('div');
+    irModalOverlay.className='detail-modal-overlay';
+    irModalBox=document.createElement('div');
+    irModalBox.className='detail-modal-box';
+    irModalOverlay.appendChild(irModalBox);
+    document.body.appendChild(irModalOverlay);
+    irModalOverlay.addEventListener('click',(e)=>{if(e.target===irModalOverlay)closeIRModal();});
+    document.addEventListener('keydown',(e)=>{if(e.key==='Escape')closeIRModal();});
+}
+function closeIRModal(){if(irModalOverlay)irModalOverlay.classList.remove('open');}
+
+async function openIRParcelDetail(parcelId){
+    ensureIRModal();
+    irModalBox.innerHTML='<div class="modal-loading">Loading parcel details…</div>';
+    irModalOverlay.classList.add('open');
+    try{
+        const res=await fetch('api/data.php?mode=parcel_detail&parcel_id='+encodeURIComponent(parcelId));
+        const data=await res.json();
+        if(!data.success)throw new Error(data.error||'Failed to load');
+        const sales=data.sales||[];
+        const rowsHtml = sales.length ? sales.map(s=>
+            '<div class="modal-flip-row"><span>'+escHtml(String(s.SaleDate||'').substring(0,10))+'</span>'+
+            '<span>'+fmtK(s.SalePrice)+'</span>'+
+            '<span style="font-size:10px;color:#94A3B8">'+escHtml(s.DeedType||'—')+'</span></div>'
+        ).join('') : '<div class="modal-error">No sale history found for this parcel.</div>';
+        irModalBox.innerHTML=
+            '<div class="modal-header"><span>Parcel Details</span><button class="modal-close">✕</button></div>'+
+            '<div class="modal-body">'+
+            '<div class="modal-row"><span class="modal-label">Parcel ID</span><span class="modal-value">'+escHtml(parcelId)+'</span></div>'+
+            '<div class="modal-divider"></div>'+
+            '<div class="modal-section-title">Sale History ('+sales.length+' record'+(sales.length!==1?'s':'')+')</div>'+
+            rowsHtml+
+            '</div>';
+        irModalBox.querySelector('.modal-close').addEventListener('click',closeIRModal);
+    }catch(e){
+        irModalBox.innerHTML='<div class="modal-header"><span>Parcel Details</span><button class="modal-close">✕</button></div><div class="modal-body"><div class="modal-error">Failed to load parcel details.</div></div>';
+        irModalBox.querySelector('.modal-close').addEventListener('click',closeIRModal);
+    }
+}
+
+async function openIROwnerDetail(buyerName, parcelId){
+    ensureIRModal();
+    irModalBox.innerHTML='<div class="modal-loading">Loading owner details…</div>';
+    irModalOverlay.classList.add('open');
+    try{
+        const res=await fetch('api/data.php?mode=owner_detail&buyer='+encodeURIComponent(buyerName)+'&parcel_id='+encodeURIComponent(parcelId));
+        const data=await res.json();
+        if(!data.success)throw new Error(data.error||'Failed to load');
+        const o=data.owner, s=data.summary, purchases=data.purchases||[];
+        const mailAddr = o ? [o.Address1, o.City, o.State, o.Zip].filter(Boolean).join(', ') : '—';
+        const purchHtml = purchases.length ? purchases.map(p=>
+            '<div class="modal-flip-row"><span class="mono">'+escHtml(p.ParcelID)+'</span>'+
+            '<span>'+escHtml(String(p.SaleDate||'').substring(0,10))+'</span>'+
+            '<span>'+fmtK(p.SalePrice)+'</span></div>'
+        ).join('') : '<div class="modal-error" style="padding:10px 0">No additional purchase history matched.</div>';
+        irModalBox.innerHTML=
+            '<div class="modal-header"><span>Owner Details</span><button class="modal-close">✕</button></div>'+
+            '<div class="modal-body">'+
+            '<div class="modal-row"><span class="modal-label">Owner</span><span class="modal-value">'+escHtml(data.lookup_name||buyerName||'—')+'</span></div>'+
+            '<div class="modal-row"><span class="modal-label">Mailing Address</span><span class="modal-value">'+escHtml(mailAddr)+'</span></div>'+
+            '<div class="modal-divider"></div>'+
+            '<div class="modal-row"><span class="modal-label">Total Purchases</span><span class="modal-value">'+(s.total_purchases||0)+'</span></div>'+
+            '<div class="modal-row"><span class="modal-label">Avg Purchase Price</span><span class="modal-value">'+(s.avg_price?fmtK(s.avg_price):'—')+'</span></div>'+
+            '<div class="modal-divider"></div>'+
+            '<div class="modal-section-title">Purchase History</div>'+
+            purchHtml+
+            '</div>';
+        irModalBox.querySelector('.modal-close').addEventListener('click',closeIRModal);
+    }catch(e){
+        irModalBox.innerHTML='<div class="modal-header"><span>Owner Details</span><button class="modal-close">✕</button></div><div class="modal-body"><div class="modal-error">Failed to load owner details.</div></div>';
+        irModalBox.querySelector('.modal-close').addEventListener('click',closeIRModal);
+    }
+}
+
+// ── Sales Registry ────────────────────────────────────────────
+async function loadSalesRegistry(page) {
+    State.salesPage = page || State.salesPage || 1;
+    document.getElementById('salesResults').innerHTML =
+        '<div class="loading-state"><div class="spinner"></div><div>Searching sales…</div></div>';
+    const params = new URLSearchParams({
+        mode: 'sales_registry',
+        parcel_id: document.getElementById('salesParcelId').value,
+        name: document.getElementById('salesName').value,
+        page: State.salesPage,
+    });
+    try {
+        const res  = await fetch('api/data.php?'+params);
+        const data = await res.json();
+        if(!data.success) throw new Error();
+        State.salesData = data;
+        if(!data.sales || !data.sales.length){
+            document.getElementById('salesResults').innerHTML =
+                '<div class="loading-state" style="color:var(--text-muted)">No sales found. Try a different search.</div>';
+            document.getElementById('salesPagination').innerHTML = '';
+            return;
+        }
+        const html = `<div style="margin-bottom:12px;font-size:12px;color:var(--text-muted)">
+            Showing ${data.sales.length} of ${fmtNum(data.total)} sales
+        </div>
+        <table class="owner-table">
+            <thead><tr>
+                <th>Parcel ID</th><th>Sale Date</th><th>Sale Price</th><th>Deed Type</th>
+                <th>Grantor</th><th>Grantee</th><th>Mailing Address</th>
+            </tr></thead>
+            <tbody>${data.sales.map(s=>{
+                const ownerName = s.Grantee || s.Grantor || '';
+                const mailAddr = [s.mail_address, s.mail_city, s.mail_state].filter(Boolean).join(', ');
+                return `<tr>
+                    <td class="clickable-cell" style="font-family:'Space Mono',monospace;font-size:11px" data-parcel="${s.ParcelID}" data-action="parcel" title="Click for parcel details">${escHtml(s.ParcelID)}</td>
+                    <td style="color:var(--text-muted)">${String(s.SaleDate||'—').substring(0,10)}</td>
+                    <td>${fmtK(s.SalePrice)}</td>
+                    <td style="font-size:11px;color:var(--text-muted)" title="${escAttr(deedTypeTooltip(s.DeedType))}">${escHtml(s.DeedType||'—')}</td>
+                    <td class="clickable-cell" style="font-size:12px" data-buyer="${escAttr(s.Grantor||'')}" data-parcel="" data-action="buyer" title="Click for owner details (searched by name only)">${escHtml(s.Grantor||'—')}</td>
+                    <td class="clickable-cell" style="font-size:12px" data-buyer="${escAttr(ownerName)}" data-parcel="${s.ParcelID}" data-action="buyer" title="Click for owner details">${escHtml(s.Grantee||'—')}</td>
+                    <td style="font-size:11px;color:var(--text-muted)">${escHtml(mailAddr||'—')}</td>
+                </tr>`;
+            }).join('')}</tbody>
+        </table>`;
+        document.getElementById('salesResults').innerHTML = html;
+        document.querySelectorAll('#salesResults .clickable-cell').forEach(cell => {
+            cell.addEventListener('click', () => {
+                const action = cell.dataset.action;
+                if (action === 'parcel') openIRParcelDetail(cell.dataset.parcel);
+                else if (action === 'buyer' && cell.dataset.buyer) openIROwnerDetail(cell.dataset.buyer, cell.dataset.parcel);
+            });
+        });
+        renderSalesPagination(data.total, data.page, data.pages);
+    } catch(e) {
+        document.getElementById('salesResults').innerHTML =
+            '<div class="loading-state" style="color:var(--red)">Failed to load sales data.</div>';
+    }
+}
+function renderSalesPagination(total, page, pages) {
+    const el = document.getElementById('salesPagination');
+    if (pages <= 1) { el.innerHTML = ''; return; }
+    const addBtn = (label, p, active, disabled) => {
+        const btn = document.createElement('button');
+        btn.className = 'mode-btn' + (active ? ' active' : '');
+        btn.textContent = label;
+        btn.disabled = disabled;
+        btn.style.opacity = disabled ? '0.4' : '1';
+        btn.addEventListener('click', () => loadSalesRegistry(p));
+        el.appendChild(btn);
+    };
+    el.innerHTML = '';
+    addBtn('‹', page-1, false, page===1);
+    for(let p=Math.max(1,page-2); p<=Math.min(pages,page+2); p++) addBtn(p, p, p===page, false);
+    addBtn('›', page+1, false, page===pages||pages===0);
+}
+
+// ── Deed Type Tooltip Legend ─────────────────────────────────
+const DEED_TYPE_DEFS = {
+    'WD': 'Warranty Deed — standard sale with clean title guarantee',
+    'QC': 'Quit Claim Deed — no title guarantee, often used for family transfers or corrections',
+    'CT': 'Certificate of Title — transferred via foreclosure or tax sale',
+    'TD': 'Tax Deed — transferred via county tax sale',
+    'PR': "Personal Representative's Deed — estate/probate transfer",
+    'TR': "Trustee's Deed — transferred by a trust",
+    'LE': 'Life Estate Deed — ownership transfers with a retained life interest',
+    'AD': "Administrator's Deed — estate transfer without a will",
+};
+function deedTypeTooltip(code) {
+    if (!code) return 'No deed type recorded';
+    const def = DEED_TYPE_DEFS[code];
+    return def ? code + ' — ' + def : code + ' — county-specific instrument code (exact definition not in our reference legend)';
 }
